@@ -1,0 +1,811 @@
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  BadgeCheck,
+  BookOpen,
+  CalendarDays,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Clock3,
+  Code2,
+  Compass,
+  GraduationCap,
+  Layers3,
+  Lightbulb,
+  LoaderCircle,
+  Menu,
+  Palette,
+  Search,
+  Send,
+  Sparkles,
+  Users,
+  X,
+} from "lucide-react";
+
+type JsonRecord = Record<string, unknown>;
+
+type Mentor = {
+  id: string;
+  name: string;
+  photo: string;
+  designation: string;
+  company: string;
+  bio: string;
+  expertise: string[];
+  verified: boolean;
+  raw: JsonRecord;
+};
+
+type Project = {
+  id: string;
+  title: string;
+  summary: string;
+  description: string;
+  category: string;
+  mode: string;
+  image: string;
+  startDate: string;
+  fee: string;
+  seats: string;
+  duration: string;
+  weeklyCommitment: string;
+  deadline: string;
+  mentorId: string;
+  mentorName: string;
+  highlights: string[];
+  skills: string[];
+  eligibility: string[];
+  curriculum: string[];
+  theory: number;
+  handsOn: number;
+  raw: JsonRecord;
+};
+
+type TabName = "Overview" | "What you'll learn" | "Eligibility" | "Weekly Curriculum";
+
+const PROJECTS_ENDPOINT = "/api/v1/public/mentor-mentee/projects";
+const MENTORS_ENDPOINT = "/api/v1/mentors/public";
+const categories = ["All projects", "Design & Creativity", "Technology", "Entrepreneurship", "Science"];
+const fallbackHighlights = [
+  "Build a portfolio-ready project from scratch",
+  "Get guidance from an experienced mentor",
+  "Learn through live sessions and practice",
+  "Showcase your work with a final presentation",
+];
+const fallbackSkills = [
+  "Creative problem solving",
+  "Project planning",
+  "Research and prototyping",
+  "Presentation skills",
+];
+
+const record = (value: unknown): JsonRecord =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? (value as JsonRecord) : {};
+
+const firstValue = (source: JsonRecord, keys: string[]): unknown => {
+  for (const key of keys) {
+    const value = source[key];
+    if (value !== undefined && value !== null && value !== "") return value;
+  }
+  return undefined;
+};
+
+const text = (value: unknown, fallback = ""): string => {
+  if (typeof value === "string" || typeof value === "number") return String(value);
+  return fallback;
+};
+
+const strings = (value: unknown): string[] => {
+  if (typeof value === "string") return value.split(/[,;\n]/).map((item) => item.trim()).filter(Boolean);
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => (typeof item === "string" ? item : text(firstValue(record(item), ["title", "name", "label", "text"]))))
+    .filter(Boolean);
+};
+
+const findArray = (payload: unknown): JsonRecord[] => {
+  if (Array.isArray(payload)) return payload.map(record);
+  const source = record(payload);
+  for (const key of ["data", "results", "projects", "mentors", "items", "content"]) {
+    const value = source[key];
+    if (Array.isArray(value)) return value.map(record);
+    if (value && typeof value === "object") {
+      const nested = findArray(value);
+      if (nested.length > 0) return nested;
+    }
+  }
+  return [];
+};
+
+const formatDate = (value: unknown): string => {
+  if (!value) return "Coming soon";
+  const raw = String(value);
+  if (!/^\d{4}-\d{2}-\d{2}(?:T.*)?$/.test(raw)) return raw;
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return text(value, "Coming soon");
+  return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" }).format(date);
+};
+
+const normalizeMentor = (source: JsonRecord, index: number): Mentor => {
+  const name = text(firstValue(source, ["fullName", "name", "mentorName", "displayName"]), "Hunar mentor");
+  const experience = firstValue(source, ["expertise", "skills", "specializations", "areasOfExpertise"]);
+  const photo = text(firstValue(source, ["profilePhoto", "profilePicture", "photoUrl", "avatar", "imageUrl", "profileImage", "profileImageUrl"]));
+  return {
+    id: text(firstValue(source, ["id", "_id", "mentorId", "mentorProfileId", "userId"]), `mentor-${index}`),
+    name,
+    photo,
+    designation: text(firstValue(source, ["designation", "jobTitle", "role", "position", "qualification"])),
+    company: text(firstValue(source, ["company", "organization", "organisation", "companyName"]) ?? (source.experience ? `${text(source.experience)} experience` : "")),
+    bio: text(firstValue(source, ["bio", "about", "description", "summary", "aboutUs"])),
+    expertise: strings(experience ?? firstValue(source, ["skillsExpertise"])),
+    verified: firstValue(source, ["verified", "isVerified", "isApproved"]) !== false,
+    raw: source,
+  };
+};
+
+const normalizeProject = (source: JsonRecord, index: number): Project => {
+  const mentorValue = firstValue(source, ["mentor", "assignedMentor", "projectMentor", "mentorDetails"]);
+  const mentorObject = record(mentorValue);
+  const image = text(firstValue(source, ["thumbnail", "thumbnailUrl", "banner", "bannerImage", "image", "imageUrl", "coverImage", "coverImageUrl"]));
+  const category = text(firstValue(source, ["category", "categoryName", "projectCategory", "domain"]), "Creative learning");
+  const mode = text(firstValue(source, ["mode", "learningMode", "deliveryMode", "programMode"]), "Online classes");
+  const highlights = strings(firstValue(source, ["highlights", "keyHighlights", "learningHighlights", "features"]));
+  const skills = strings(firstValue(source, ["skills", "learningOutcomes", "outcomes", "whatYouWillLearn"]));
+  const eligibility = strings(firstValue(source, ["eligibility", "prerequisites", "requirements", "whoCanApply"]));
+  const curriculum = strings(firstValue(source, ["curriculum", "weeklyCurriculum", "schedule", "syllabus"]));
+  const theory = Number(firstValue(source, ["theoryPercentage", "theoryPercent", "theory"])) || 15;
+  const handsOn = Number(firstValue(source, ["handsOnPercentage", "practicalPercentage", "handsOn"])) || 85;
+  return {
+    id: text(firstValue(source, ["id", "_id", "projectId", "slug"]), `project-${index}`),
+    title: text(firstValue(source, ["title", "name", "projectName"]), "Untitled project"),
+    summary: text(firstValue(source, ["shortDescription", "summary", "tagline", "subtitle", "description"]), "A guided, hands-on learning experience designed to turn curiosity into real-world skills."),
+    description: text(firstValue(source, ["description", "longDescription", "about", "details", "overview"]), ""),
+    category,
+    mode: text(firstValue(source, ["mode", "learningMode", "deliveryMode", "programMode", "formatLabel"]), mode),
+    image,
+    startDate: formatDate(firstValue(source, ["batchStartDate", "startDate", "batchStart", "cohortStartDate", "batchStartsLabel"])),
+    fee: text(firstValue(source, ["fee", "price", "amount", "startingFee", "programFee", "feeInr"]), "0"),
+    seats: text(firstValue(source, ["seatsLeft", "availableSeats", "remainingSeats", "seatsAvailable"]), ""),
+    duration: text(firstValue(source, ["duration", "programDuration", "durationWeeks", "weeks", "durationLabel"]), ""),
+    weeklyCommitment: text(firstValue(source, ["weeklyCommitment", "hoursPerWeek", "weeklyHours", "commitment", "commitmentLabel"]), "4–6 hours / week"),
+    deadline: formatDate(firstValue(source, ["applicationDeadline", "deadline", "lastDateToApply", "applyByLabel"])),
+    mentorId: text(firstValue(source, ["mentorId", "mentor_id", "createdByMentorProfileId"]) ?? firstValue(mentorObject, ["id", "_id", "mentorId", "mentorProfileId", "userId"])),
+    mentorName: text(firstValue(mentorObject, ["fullName", "name", "displayName"]) ?? firstValue(source, ["mentorName", "mentor_name"]), "Hunar mentor"),
+    highlights: highlights.length > 0 ? highlights : fallbackHighlights,
+    skills: skills.length > 0 ? skills : fallbackSkills,
+    eligibility: eligibility.length > 0 ? eligibility : ["Curious learners ready to explore and experiment", "No prior experience required unless noted"],
+    curriculum,
+    theory: Math.min(Math.max(theory, 0), 100),
+    handsOn: Math.min(Math.max(handsOn, 0), 100),
+    raw: source,
+  };
+};
+
+const fetchCollection = async (endpoint: string): Promise<JsonRecord[]> => {
+  const response = await fetch(endpoint, { headers: { Accept: "application/json" } });
+  if (!response.ok) throw new Error(`Request failed (${response.status})`);
+  const payload: unknown = await response.json();
+  return findArray(payload);
+};
+
+const compactFee = (value: string): string => {
+  if (value === "0") return "Contact for fee";
+  const numeric = Number(value.replace(/[^\d.]/g, ""));
+  return Number.isNaN(numeric) || !numeric ? value : `₹${new Intl.NumberFormat("en-IN").format(numeric)}`;
+};
+
+const categoryIcon = (category: string) => {
+  const value = category.toLowerCase();
+  if (value.includes("tech") || value.includes("code")) return Code2;
+  if (value.includes("science")) return Lightbulb;
+  if (value.includes("business") || value.includes("entrepreneur")) return Compass;
+  return Palette;
+};
+
+const categoryTone = (index: number) => ["mint", "lavender", "peach", "blue"][index % 4];
+
+function App() {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [mentors, setMentors] = useState<Mentor[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [mentorError, setMentorError] = useState("");
+  const [mentorLoading, setMentorLoading] = useState(false);
+  const [search, setSearch] = useState("");
+  const [activeCategory, setActiveCategory] = useState("All projects");
+  const [activeView, setActiveView] = useState<"projects" | "mentors">("projects");
+  const [selectedProject, setSelectedProject] = useState<Project | null>(null);
+  const [selectedMentor, setSelectedMentor] = useState<Mentor | null>(null);
+  const [activeTab, setActiveTab] = useState<TabName>("Overview");
+  const [dialog, setDialog] = useState<"apply" | "support" | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const loadData = async () => {
+    setLoading(true);
+    setError("");
+    setMentorError("");
+    const [projectResult, mentorResult] = await Promise.allSettled([
+      fetchCollection(PROJECTS_ENDPOINT),
+      fetchCollection(MENTORS_ENDPOINT),
+    ]);
+    if (projectResult.status === "fulfilled") {
+      setProjects(projectResult.value.map(normalizeProject));
+    } else {
+      setProjects([]);
+      setError(projectResult.reason instanceof Error ? projectResult.reason.message : "Unable to load projects.");
+    }
+    if (mentorResult.status === "fulfilled") {
+      setMentors(mentorResult.value.map(normalizeMentor));
+    } else {
+      setMentors([]);
+      setMentorError(mentorResult.reason instanceof Error ? mentorResult.reason.message : "Unable to load mentor profiles.");
+    }
+    setLoading(false);
+  };
+
+  const loadMentors = async () => {
+    setMentorLoading(true);
+    setMentorError("");
+    try {
+      setMentors((await fetchCollection(MENTORS_ENDPOINT)).map(normalizeMentor));
+    } catch (reason) {
+      setMentors([]);
+      setMentorError(reason instanceof Error ? reason.message : "Unable to load mentor profiles.");
+    } finally {
+      setMentorLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadData();
+  }, []);
+
+  useEffect(() => {
+    document.body.style.overflow = selectedMentor || dialog ? "hidden" : "";
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [selectedMentor, dialog]);
+
+  const visibleProjects = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return projects.filter((project) => {
+      const normalizeCategory = (value: string) => value.toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]/g, "").replace(/and/g, "");
+      const matchesCategory =
+        activeCategory === "All projects" ||
+        normalizeCategory(project.category).includes(normalizeCategory(activeCategory)) ||
+        (activeCategory === "Technology" && /tech|code|digital/i.test(project.category));
+      const matchesSearch =
+        !query ||
+        `${project.title} ${project.summary} ${project.category} ${project.mentorName}`.toLowerCase().includes(query);
+      return matchesCategory && matchesSearch;
+    });
+  }, [projects, search, activeCategory]);
+
+  const matchMentor = (project: Project): Mentor | undefined =>
+    mentors.find((mentor) => mentor.id === project.mentorId) ??
+    mentors.find((mentor) => mentor.name.toLowerCase() === project.mentorName.toLowerCase());
+
+  const openProject = (project: Project) => {
+    setSelectedProject(project);
+    setActiveTab("Overview");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const openMentor = (project: Project) => {
+    const mentor = matchMentor(project);
+    if (mentor) setSelectedMentor(mentor);
+  };
+
+  const tabs: TabName[] = selectedProject?.curriculum.length
+    ? ["Overview", "What you'll learn", "Eligibility", "Weekly Curriculum"]
+    : ["Overview", "What you'll learn", "Eligibility"];
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="nav-inner">
+          <a className="brand" href="#" onClick={(event) => { event.preventDefault(); setSelectedProject(null); setActiveView("projects"); }}>
+            <span className="brand-mark"><Layers3 size={20} strokeWidth={2.25} /></span>
+            <span className="brand-name">k12<span>hunar</span></span>
+          </a>
+          <nav className={`main-nav ${mobileMenuOpen ? "nav-open" : ""}`} aria-label="Main navigation">
+            <button className={`nav-link ${activeView === "projects" ? "nav-link-active" : ""}`} onClick={() => { setSelectedProject(null); setActiveView("projects"); setMobileMenuOpen(false); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Project</button>
+            <button className={`nav-link ${activeView === "mentors" ? "nav-link-active" : ""}`} onClick={() => { setSelectedProject(null); setActiveView("mentors"); setMobileMenuOpen(false); window.scrollTo({ top: 0, behavior: "smooth" }); void loadMentors(); }}>Mentor</button>
+            <button className="nav-link" onClick={() => { setDialog("support"); setMobileMenuOpen(false); }}>Scholarship</button>
+          </nav>
+          <div className="nav-actions">
+            <button className="nav-help" onClick={() => setDialog("support")}>Talk to our team</button>
+            <button className="profile-button" aria-label="Open account menu"><span>KH</span><ChevronDown size={14} /></button>
+          </div>
+          <button className="mobile-menu" aria-label="Toggle navigation" onClick={() => setMobileMenuOpen((open) => !open)}>
+            {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
+          </button>
+        </div>
+      </header>
+
+      <main>
+        {selectedProject ? (
+          <ProjectDetails
+            project={selectedProject}
+            mentor={matchMentor(selectedProject)}
+            activeTab={activeTab}
+            tabs={tabs}
+            onTab={setActiveTab}
+            onBack={() => setSelectedProject(null)}
+            onMentor={() => openMentor(selectedProject)}
+            onApply={() => setDialog("apply")}
+            onSupport={() => setDialog("support")}
+          />
+        ) : activeView === "mentors" ? (
+          <MentorDirectory
+            mentors={mentors}
+            projects={projects}
+            loading={mentorLoading}
+            error={mentorError}
+            onRetry={() => void loadMentors()}
+            onOpen={setSelectedMentor}
+          />
+        ) : (
+          <section className="showcase-page">
+            <div className="hero-section">
+              <div className="hero-copy">
+                <div className="eyebrow"><span className="eyebrow-dot" /> LEARN BY MAKING</div>
+                <h1>Big ideas start<br />with <span>doing.</span></h1>
+                <p>Real projects. Brilliant mentors. Skills that stay with you long after the last class.</p>
+                <div className="hero-footnote">
+                  <span className="mini-avatars"><i>R</i><i>A</i><i>S</i></span>
+                  <span>Join a community of curious young creators</span>
+                </div>
+              </div>
+              <div className="hero-art" aria-hidden="true">
+                <div className="art-glow" />
+                <div className="art-orbit orbit-one" />
+                <div className="art-orbit orbit-two" />
+                <div className="art-card art-card-back"><span className="art-mini-label">IDEA → IMPACT</span><div className="art-squiggle" /></div>
+                <div className="art-card art-card-main">
+                  <div className="art-card-top"><span className="art-dot" /><span>YOUR NEXT BIG THING</span><ArrowUpRight size={17} /></div>
+                  <div className="art-project-shape"><span /><i /><b /></div>
+                  <div className="art-card-bottom"><span>Build something<br />that matters.</span><span className="art-arrow"><ArrowRight size={18} /></span></div>
+                </div>
+                <div className="art-sticker"><Sparkles size={16} /><span>MADE BY YOU</span></div>
+              </div>
+              <div className="hero-bottom-line"><span>01 — EXPLORE</span><span>MAKE YOUR CURIOSITY COUNT</span><span>SCROLL TO DISCOVER ↓</span></div>
+            </div>
+
+            <section className="projects-section" id="projects">
+              <div className="section-heading">
+                <div>
+                  <div className="eyebrow eyebrow-dark">THE PROJECT STUDIO</div>
+                  <h2>Find your next <span>favourite.</span></h2>
+                  <p>Choose a project. Learn by doing. Finish with something you're proud of.</p>
+                </div>
+                <div className="project-count"><span>{loading ? "—" : String(visibleProjects.length).padStart(2, "0")}</span><small>PROJECTS<br />TO EXPLORE</small></div>
+              </div>
+
+              <div className="filter-toolbar">
+                <div className="category-pills" role="group" aria-label="Filter by category">
+                  {categories.map((category) => (
+                    <button key={category} className={`filter-pill ${activeCategory === category ? "filter-active" : ""}`} onClick={() => setActiveCategory(category)}>
+                      {category}
+                    </button>
+                  ))}
+                </div>
+                <label className="search-field">
+                  <Search size={17} />
+                  <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find a project" aria-label="Search projects" />
+                  <kbd>⌘ K</kbd>
+                </label>
+              </div>
+
+              {mentorError && !error && (
+                <div className="data-notice" role="status">
+                  Mentor profiles couldn't load ({mentorError}). Project information is still available.
+                  <button onClick={() => void loadData()}>Retry</button>
+                </div>
+              )}
+
+              {loading ? (
+                <div className="project-grid" aria-label="Loading projects">
+                  {Array.from({ length: 6 }, (_, index) => <ProjectSkeleton key={index} />)}
+                </div>
+              ) : error ? (
+                <div className="empty-state error-state">
+                  <div className="empty-icon"><Layers3 size={23} /></div>
+                  <h3>Projects couldn't load</h3>
+                  <p>{error} Check your connection and try again.</p>
+                  <button className="button-primary" onClick={() => void loadData()}><LoaderCircle size={16} /> Retry</button>
+                </div>
+              ) : visibleProjects.length === 0 ? (
+                <div className="empty-state">
+                  <div className="empty-icon"><Search size={23} /></div>
+                  <h3>No projects found</h3>
+                  <p>Try a different search or category to discover more.</p>
+                  <button className="button-text" onClick={() => { setSearch(""); setActiveCategory("All projects"); }}>Clear filters <ArrowRight size={15} /></button>
+                </div>
+              ) : (
+                <div className="project-grid">
+                  {visibleProjects.map((project, index) => (
+                    <ProjectCard
+                      key={project.id}
+                      project={project}
+                      index={index}
+                      mentor={matchMentor(project)}
+                      onOpen={() => openProject(project)}
+                      onMentor={() => openMentor(project)}
+                    />
+                  ))}
+                </div>
+              )}
+              <div className="projects-footer"><span>DESIGNED FOR THE DOERS</span><span>MORE PROJECTS, MORE POSSIBILITIES <ArrowRight size={14} /></span></div>
+            </section>
+          </section>
+        )}
+      </main>
+
+      <footer className="site-footer">
+        <a className="brand footer-brand" href="#" onClick={(event) => { event.preventDefault(); setSelectedProject(null); setActiveView("projects"); }}>
+          <span className="brand-mark"><Layers3 size={18} /></span><span className="brand-name">k12<span>hunar</span></span>
+        </a>
+        <span>Make room for what you're capable of.</span>
+        <span>© {new Date().getFullYear()} K12 Hunar</span>
+      </footer>
+
+      {selectedMentor && (
+        <MentorDrawer
+          mentor={selectedMentor}
+          projects={projects.filter((project) => project.mentorId === selectedMentor.id || project.mentorName.toLowerCase() === selectedMentor.name.toLowerCase())}
+          onClose={() => setSelectedMentor(null)}
+          onProject={(project) => { setSelectedMentor(null); openProject(project); }}
+        />
+      )}
+      {dialog && (
+        <ActionDialog
+          mode={dialog}
+          project={selectedProject}
+          onClose={() => setDialog(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function ProjectCard({
+  project,
+  index,
+  mentor,
+  onOpen,
+  onMentor,
+}: {
+  project: Project;
+  index: number;
+  mentor?: Mentor;
+  onOpen: () => void;
+  onMentor: () => void;
+}) {
+  const Icon = categoryIcon(project.category);
+  return (
+    <article className="project-card">
+      <button className={`project-visual visual-${categoryTone(index)}`} onClick={onOpen} aria-label={`View ${project.title}`}>
+        {project.image ? <img src={project.image} alt="" /> : <ProjectArtwork category={project.category} index={index} />}
+        <div className="visual-topline"><span className="visual-index">PROJECT / {String(index + 1).padStart(2, "0")}</span><span className="visual-arrow"><ArrowUpRight size={17} /></span></div>
+        <span className="visual-category"><Icon size={13} />{project.category}</span>
+      </button>
+      <div className="project-card-body">
+        <div className="card-badges"><span className="mode-badge"><span />{project.mode}</span>{project.seats && <span className="seats-badge">{project.seats} seats left</span>}</div>
+        <button className="project-title" onClick={onOpen}>{project.title}</button>
+        <p className="project-summary">{project.summary}</p>
+        <div className="card-mentor-row">
+          <button className="mentor-chip" onClick={onMentor} disabled={!mentor}>
+            <Avatar name={mentor?.name ?? project.mentorName} photo={mentor?.photo} size="small" />
+            <span>Mentored by <strong>{mentor?.name ?? project.mentorName}</strong></span>
+            {mentor?.verified && <BadgeCheck className="verified-mini" size={14} />}
+          </button>
+        </div>
+        <div className="card-divider" />
+        <div className="card-meta"><span><CalendarDays size={15} />{project.startDate}</span><span className="card-fee">{compactFee(project.fee)}</span></div>
+        <button className="card-cta" onClick={onOpen}>View project <ArrowRight size={16} /></button>
+      </div>
+    </article>
+  );
+}
+
+function MentorDirectory({
+  mentors,
+  projects,
+  loading,
+  error,
+  onRetry,
+  onOpen,
+}: {
+  mentors: Mentor[];
+  projects: Project[];
+  loading: boolean;
+  error: string;
+  onRetry: () => void;
+  onOpen: (mentor: Mentor) => void;
+}) {
+  const [search, setSearch] = useState("");
+  const visibleMentors = mentors.filter((mentor) =>
+    `${mentor.name} ${mentor.designation} ${mentor.company} ${mentor.bio} ${mentor.expertise.join(" ")}`
+      .toLowerCase()
+      .includes(search.trim().toLowerCase()),
+  );
+
+  return (
+    <section className="mentor-directory">
+      <div className="mentor-directory-wrap">
+        <div className="mentor-directory-heading">
+          <div>
+            <div className="eyebrow eyebrow-dark">THE PEOPLE BEHIND THE PROJECTS</div>
+            <h1>Good people to<br /><span>learn from.</span></h1>
+            <p>Meet the mentors who turn curiosity into confidence. Find your guide, explore what they teach, and get to know their work.</p>
+          </div>
+          <div className="mentor-count"><span>{loading ? "—" : String(visibleMentors.length).padStart(2, "0")}</span><small>MENTORS<br />TO MEET</small></div>
+        </div>
+
+        <div className="mentor-directory-toolbar">
+          <div><span className="directory-live-dot" /> K12 HUNAR MENTOR COMMUNITY <span className="directory-count-label">{loading ? "UPDATING" : `${mentors.length} PROFILES`}</span></div>
+          <label className="search-field">
+            <Search size={17} />
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search mentors" aria-label="Search mentors" />
+          </label>
+        </div>
+
+        {loading ? (
+          <div className="mentor-directory-grid" aria-label="Loading mentors">
+            {Array.from({ length: 6 }, (_, index) => <div className="mentor-skeleton" key={index}><div className="mentor-skeleton-cover shimmer" /><div className="mentor-skeleton-body"><i className="shimmer" /><i className="shimmer" /><i className="shimmer" /></div></div>)}
+          </div>
+        ) : error ? (
+          <div className="empty-state error-state">
+            <div className="empty-icon"><Users size={23} /></div>
+            <h3>Mentor profiles couldn't load</h3>
+            <p>{error} Check your connection and try again.</p>
+            <button className="button-primary" onClick={onRetry}><LoaderCircle size={16} /> Retry</button>
+          </div>
+        ) : visibleMentors.length === 0 ? (
+          <div className="empty-state">
+            <div className="empty-icon"><Search size={23} /></div>
+            <h3>{mentors.length ? "No mentors match that search" : "No mentor profiles available"}</h3>
+            <p>{mentors.length ? "Try another name, skill, or area of expertise." : "Please check back soon for mentor profiles."}</p>
+          </div>
+        ) : (
+          <div className="mentor-directory-grid">
+            {visibleMentors.map((mentor, index) => {
+              const mentorProjects = projects.filter((project) => project.mentorId === mentor.id || project.mentorName.toLowerCase() === mentor.name.toLowerCase());
+              return (
+                <article className="directory-card" key={mentor.id}>
+                  <div className={`directory-card-cover directory-cover-${index % 4}`}>
+                    <div className="directory-cover-grid" />
+                    <span>MENTOR / {String(index + 1).padStart(2, "0")}</span>
+                    <div className="directory-avatar"><Avatar name={mentor.name} photo={mentor.photo} size="large" /></div>
+                  </div>
+                  <div className="directory-card-content">
+                    <div className="directory-name-row"><h2>{mentor.name}</h2>{mentor.verified && <BadgeCheck size={17} />}</div>
+                    {(mentor.designation || mentor.company) && <p className="directory-role">{[mentor.designation, mentor.company].filter(Boolean).join(" · ")}</p>}
+                    <p className="directory-bio">{mentor.bio || "A K12 Hunar mentor helping learners build confidence through hands-on projects."}</p>
+                    {mentor.expertise.length > 0 && <div className="directory-tags">{mentor.expertise.slice(0, 3).map((tag) => <span key={tag}>{tag}</span>)}</div>}
+                    <div className="directory-card-footer">
+                      <span><Layers3 size={14} /> {mentorProjects.length} {mentorProjects.length === 1 ? "project" : "projects"}</span>
+                      <button onClick={() => onOpen(mentor)}>View profile <ArrowRight size={15} /></button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+        <div className="projects-footer"><span>MENTORSHIP, MADE PERSONAL</span><span>GOOD WORK STARTS WITH GOOD GUIDANCE <ArrowRight size={14} /></span></div>
+      </div>
+    </section>
+  );
+}
+
+function ProjectArtwork({ category, index }: { category: string; index: number }) {
+  const Icon = categoryIcon(category);
+  return (
+    <div className={`artwork artwork-${index % 4}`}>
+      <div className="artwork-grid" />
+      <div className="artwork-shape shape-large"><Icon size={42} strokeWidth={1.3} /></div>
+      <div className="artwork-shape shape-small"><Sparkles size={16} /></div>
+      <div className="artwork-label">{category.toUpperCase()} / STUDIO</div>
+      <div className="artwork-number">{String(index + 1).padStart(2, "0")}</div>
+    </div>
+  );
+}
+
+function ProjectSkeleton() {
+  return <div className="skeleton-card"><div className="skeleton-visual shimmer" /><div className="skeleton-lines"><i className="shimmer" /><i className="shimmer" /><i className="shimmer" /><i className="shimmer" /></div></div>;
+}
+
+function ProjectDetails({
+  project,
+  mentor,
+  activeTab,
+  tabs,
+  onTab,
+  onBack,
+  onMentor,
+  onApply,
+  onSupport,
+}: {
+  project: Project;
+  mentor?: Mentor;
+  activeTab: TabName;
+  tabs: TabName[];
+  onTab: (tab: TabName) => void;
+  onBack: () => void;
+  onMentor: () => void;
+  onApply: () => void;
+  onSupport: () => void;
+}) {
+  const Icon = categoryIcon(project.category);
+  const duration = project.duration ? (/^\d+$/.test(project.duration) ? `${project.duration} weeks` : project.duration) : "9 weeks";
+  return (
+    <section className="details-page">
+      <div className="details-wrap">
+        <button className="back-link" onClick={onBack}><ArrowLeft size={16} /> Back to projects</button>
+        <div className="details-layout">
+          <div className="details-main">
+            <div className="detail-eyebrow"><span className="detail-category"><Icon size={14} />{project.category}</span><span className="detail-separator">/</span><span>{project.mode}</span></div>
+            <h1 className="detail-title">{project.title}</h1>
+            <p className="detail-subtitle">{project.summary}</p>
+            <button className="mentor-spotlight" onClick={onMentor} disabled={!mentor}>
+              <Avatar name={mentor?.name ?? project.mentorName} photo={mentor?.photo} size="large" />
+              <span className="spotlight-copy"><small>YOUR PROJECT MENTOR</small><strong>{mentor?.name ?? project.mentorName}{mentor?.verified && <BadgeCheck size={17} />}</strong></span>
+              <span className="spotlight-profile">View mentor profile <ArrowRight size={15} /></span>
+            </button>
+
+            <div className="detail-media">
+              {project.image ? <img src={project.image} alt={`${project.title} project preview`} /> : (
+                <ProjectArtwork category={project.category} index={2} />
+              )}
+              <div className="media-overlay"><span><span className="media-status" /> PROJECT PREVIEW</span><span>{duration.toUpperCase()} / MENTOR-LED</span></div>
+              <div className="media-center"><div><Icon size={29} strokeWidth={1.4} /></div><span>Ideas become real here.</span></div>
+            </div>
+
+            <div className="detail-tabs" role="tablist" aria-label="Project information">
+              {tabs.map((tab) => <button key={tab} role="tab" aria-selected={activeTab === tab} className={`detail-tab ${activeTab === tab ? "tab-active" : ""}`} onClick={() => onTab(tab)}>{tab}</button>)}
+            </div>
+            <div className="tab-content" role="tabpanel">
+              {activeTab === "Overview" && <OverviewContent project={project} />}
+              {activeTab === "What you'll learn" && <OutcomeContent skills={project.skills} />}
+              {activeTab === "Eligibility" && <EligibilityContent items={project.eligibility} onSupport={onSupport} />}
+              {activeTab === "Weekly Curriculum" && <CurriculumContent items={project.curriculum} />}
+            </div>
+          </div>
+
+          <aside className="enrollment-card">
+            <div className="enrollment-banner"><span className="banner-spark"><Sparkles size={17} /></span><div><strong>{duration} of doing, learning & growing.</strong><span>Online classes with career support</span></div></div>
+            <div className="enrollment-content">
+              <div className="enrollment-heading"><div><small>YOUR NEXT CHAPTER</small><h2>Make it happen.</h2></div><span className="card-spark"><Sparkles size={19} /></span></div>
+              <div className="metrics-grid">
+                <Metric icon={<CalendarDays size={16} />} label="Batch starts" value={project.startDate} />
+                <Metric icon={<GraduationCap size={16} />} label="Fee starting from" value={compactFee(project.fee)} />
+                <Metric icon={<Clock3 size={16} />} label="Weekly commitment" value={project.weeklyCommitment} />
+                <Metric icon={<CalendarDays size={16} />} label="Apply by" value={project.deadline} />
+              </div>
+              <div className="seats-notice"><span className="live-dot" /><span>{project.seats ? `${project.seats} seats remaining` : "Applications are open"}</span><span className="seat-right">LIMITED COHORT</span></div>
+              <button className="apply-button" onClick={onApply}>Apply now <ArrowRight size={17} /></button>
+              <button className="support-button" onClick={onSupport}>Have a question? <span>Ask Hunar <ArrowUpRight size={14} /></span></button>
+              <div className="secure-note"><CheckCircle2 size={14} /> No commitment until your place is confirmed</div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Metric({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
+  return <div className="metric-tile"><span className="metric-icon">{icon}</span><span className="metric-label">{label}</span><strong>{value}</strong></div>;
+}
+
+function OverviewContent({ project }: { project: Project }) {
+  return (
+    <div className="overview-content">
+      <div className="learning-mix">
+        <div className="content-heading"><div><span className="eyebrow eyebrow-dark">THE RIGHT MIX</span><h3>Learn it. Then make it.</h3></div><span className="mix-total">100%<small>HANDS-ON LEARNING</small></span></div>
+        <div className="mix-bar"><span style={{ width: `${project.theory}%` }} /><i style={{ width: `${project.handsOn}%` }} /></div>
+        <div className="mix-legend"><span><i className="legend-theory" />{project.theory}% Theory</span><span><i className="legend-practice" />{project.handsOn}% Hands-on</span></div>
+      </div>
+      {project.description && <div className="description-block"><h3>About this project</h3><p>{project.description}</p></div>}
+      <div className="highlights-block">
+        <div className="content-heading"><div><span className="eyebrow eyebrow-dark">THE GOOD STUFF</span><h3>What makes it worth it</h3></div>        <span className="highlight-counter">01—{String(project.highlights.length).padStart(2, "0")}</span></div>
+        <div className="highlights-grid">
+          {project.highlights.map((highlight, index) => <div className="highlight-item" key={`${index}-${highlight}`}><span className="check-mark"><Check size={14} /></span><span>{highlight}</span></div>)}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function OutcomeContent({ skills }: { skills: string[] }) {
+  return (
+    <div className="outcomes-content">
+      <div className="content-heading"><div><span className="eyebrow eyebrow-dark">SKILLS THAT STICK</span><h3>By the end, you'll be able to…</h3></div><span className="highlight-counter">{String(skills.length).padStart(2, "0")} OUTCOMES</span></div>
+      <div className="outcome-grid">{skills.map((skill, index) => (
+        <div className="outcome-card" key={`${index}-${skill}`}><span className={`outcome-icon outcome-${index % 4}`}><span>0{index + 1}</span></span><strong>{skill}</strong><span className="outcome-label">A skill for what's next <ArrowUpRight size={13} /></span></div>
+      ))}</div>
+    </div>
+  );
+}
+
+function EligibilityContent({ items, onSupport }: { items: string[]; onSupport: () => void }) {
+  return (
+    <div className="eligibility-content">
+      <span className="eyebrow eyebrow-dark">A GOOD FIT IF…</span><h3>Come as you are.<br /><span>Leave with more.</span></h3>
+      <p>Bring your curiosity. We'll help you build the rest.</p>
+      <div className="eligibility-list">{items.map((item, index) => <div className="eligibility-item" key={`${index}-${item}`}><span><Check size={16} /></span>{item}</div>)}</div>
+      <div className="eligibility-note"><BookOpen size={18} /><span>Not sure if this is right for you? <button onClick={onSupport}>Talk to our team</button> and we'll help you figure it out.</span></div>
+    </div>
+  );
+}
+
+function CurriculumContent({ items }: { items: string[] }) {
+  return (
+    <div className="curriculum-content">
+      <div className="content-heading"><div><span className="eyebrow eyebrow-dark">HOW IT COMES TOGETHER</span><h3>A week-by-week journey</h3></div></div>
+      <div className="curriculum-list">{items.map((item, index) => <div className="curriculum-item" key={`${index}-${item}`}><span className="week-marker">W{String(index + 1).padStart(2, "0")}</span><span className="curriculum-line" /><div><small>WEEK {String(index + 1).padStart(2, "0")}</small><strong>{item}</strong></div><ArrowUpRight size={16} /></div>)}</div>
+    </div>
+  );
+}
+
+function Avatar({ name, photo, size = "small" }: { name: string; photo?: string; size?: "small" | "large" }) {
+  const initials = name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase();
+  return <span className={`avatar avatar-${size}`}>{photo ? <img src={photo} alt="" /> : <span>{initials}</span>}</span>;
+}
+
+function MentorDrawer({ mentor, projects, onClose, onProject }: { mentor: Mentor; projects: Project[]; onClose: () => void; onProject: (project: Project) => void }) {
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [onClose]);
+
+  return (
+    <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <aside className="mentor-drawer" role="dialog" aria-modal="true" aria-label={`${mentor.name} mentor profile`}>
+        <div className="drawer-top"><span>MENTOR PROFILE <span className="drawer-slash">/</span> K12 HUNAR</span><button aria-label="Close mentor profile" onClick={onClose}><X size={19} /></button></div>
+        <div className="mentor-profile-cover"><div className="cover-grid" /><span className="cover-label">MENTOR / COMMUNITY</span><div className="profile-avatar-wrap"><Avatar name={mentor.name} photo={mentor.photo} size="large" /></div></div>
+        <div className="mentor-profile-content">
+          <div className="mentor-name-line"><h2>{mentor.name}</h2>{mentor.verified && <BadgeCheck size={21} />}</div>
+          {(mentor.designation || mentor.company) && <p className="mentor-role">{[mentor.designation, mentor.company].filter(Boolean).join(" · ")}</p>}
+          <div className="mentor-status"><span className="live-dot" /> VERIFIED HUNAR MENTOR</div>
+          {mentor.bio && <div className="mentor-bio"><span className="eyebrow eyebrow-dark">A LITTLE ABOUT ME</span><p>{mentor.bio}</p></div>}
+          {mentor.expertise.length > 0 && <div className="mentor-expertise"><span className="eyebrow eyebrow-dark">AREAS OF EXPERTISE</span><div className="expertise-tags">{mentor.expertise.map((item) => <span key={item}>{item}</span>)}</div></div>}
+          <div className="mentor-projects"><div className="mentor-projects-head"><span className="eyebrow eyebrow-dark">PROJECTS I LEAD</span><span>{String(projects.length).padStart(2, "0")}</span></div>
+            {projects.length > 0 ? projects.map((project, index) => <button className="mentor-project-link" key={project.id} onClick={() => onProject(project)}><span className={`mini-project-art mini-${index % 4}`}><Layers3 size={16} /></span><span><small>{project.category}</small><strong>{project.title}</strong></span><ArrowUpRight size={16} /></button>) : <p className="no-mentor-projects">More mentor-led projects coming soon.</p>}
+          </div>
+          <div className="mentor-drawer-note"><Users size={17} /><span>Here to help you learn by making, one project at a time.</span></div>
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+function ActionDialog({ mode, project, onClose }: { mode: "apply" | "support"; project: Project | null; onClose: () => void }) {
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [onClose]);
+  return (
+    <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="action-dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+        <button className="dialog-close" aria-label="Close" onClick={onClose}><X size={18} /></button>
+        <span className="dialog-icon">{mode === "apply" ? <Send size={20} /> : <Users size={20} />}</span>
+        <span className="eyebrow eyebrow-dark">{mode === "apply" ? "TAKE THE FIRST STEP" : "WE'RE HERE TO HELP"}</span>
+        <h2 id="dialog-title">{mode === "apply" ? "Your next big thing starts here." : "Let's figure it out together."}</h2>
+        <p>{mode === "apply" ? `You're interested in ${project?.title ?? "this project"}. Our team will help you with the next steps and answer any questions.` : "Tell us what you want to know and our learner support team will point you in the right direction."}</p>
+        <div className="dialog-contact">Connect with the K12 Hunar team for the next steps <ArrowUpRight size={15} /></div>
+        <button className="dialog-done" onClick={onClose}>Got it <Check size={16} /></button>
+      </section>
+    </div>
+  );
+}
+
+export default App;
