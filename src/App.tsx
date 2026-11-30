@@ -639,7 +639,6 @@ function ProjectDetails({
   onApply: () => void;
   onSupport: () => void;
 }) {
-  const Icon = categoryIcon(project.category);
   const duration = project.duration ? (/^\d+$/.test(project.duration) ? `${project.duration} weeks` : project.duration) : "9 weeks";
   const durationWeeks = duration.match(/^(\d+)\s*weeks?/i)?.[1];
   const level = text(firstValue(project.raw, ["level", "difficulty", "difficultyLevel", "experienceLevel"]));
@@ -649,7 +648,7 @@ function ProjectDetails({
       <div className="details-wrap">
         <button className="back-link" onClick={onBack}><ArrowLeft size={16} /> Back to projects</button>
         <div className="detail-intro">
-          <div className="detail-intro-main">
+          <div className={`detail-intro-main detail-banner${project.image ? " has-image" : ""}`} style={project.image ? { backgroundImage: `url("${project.image}")` } : undefined}>
             <div className="detail-badges">
               <span className="detail-mode-badge">{project.mode}</span>
               <span className="detail-category-badge">{project.category}</span>
@@ -708,14 +707,6 @@ function ProjectDetails({
         </div>
         <div className="details-layout">
           <div className="details-main">
-            <div className="detail-media">
-              {project.image ? <img src={project.image} alt={`${project.title} project preview`} /> : (
-                <ProjectArtwork category={project.category} index={2} />
-              )}
-              <div className="media-overlay"><span><span className="media-status" /> PROJECT PREVIEW</span><span>{duration.toUpperCase()} / MENTOR-LED</span></div>
-              <div className="media-center"><div><Icon size={29} strokeWidth={1.4} /></div><span>Ideas become real here.</span></div>
-            </div>
-
             <div className="detail-tabs" role="tablist" aria-label="Project information">
               {tabs.map((tab) => <button key={tab} role="tab" aria-selected={activeTab === tab} className={`detail-tab ${activeTab === tab ? "tab-active" : ""}`} onClick={() => onTab(tab)}>{tab}</button>)}
             </div>
@@ -732,20 +723,149 @@ function ProjectDetails({
   );
 }
 
+type OverviewBlock =
+  | { type: "h"; text: string }
+  | { type: "p"; text: string }
+  | { type: "list"; items: string[] }
+  | { type: "steps"; items: { n: string; title: string; text: string }[] };
+type WeekItem = { week: string; title: string; text: string };
+type SideCard = { title: string; items: string[] };
+
+const WEEK_LINE = /^[•\-\s]*Week\s*(\d+)\s*[—–:-]\s*(.+)$/i;
+const PLAN_HEADING = /^\d+[\s-]*week\s+(project\s+)?(plan|curriculum|roadmap|schedule)\s*:?$/i;
+const STEP_LINE = /^(\d+)[.)]\s+(.+)$/;
+const isHeadingLine = (line: string) => !WEEK_LINE.test(line) && ((line.length <= 70 && /[?:]$/.test(line)) || /^(tools|software|materials|resources|skills|requirements|deliverables)\b[^.!?:]{0,34}$/i.test(line));
+const isShortItem = (line: string) => line.length <= 80 && !/[.!?:]$/.test(line) && !STEP_LINE.test(line) && !WEEK_LINE.test(line);
+
+function parseOverview(raw: string) {
+  const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const blocks: OverviewBlock[] = [];
+  const weeks: WeekItem[] = [];
+  const sideCards: SideCard[] = [];
+  let note = "";
+  let shortRun: string[] = [];
+  const flushRun = () => {
+    if (shortRun.length >= 2) blocks.push({ type: "list", items: shortRun });
+    else shortRun.forEach((text) => blocks.push({ type: "p", text }));
+    shortRun = [];
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const weekMatch = line.match(WEEK_LINE);
+    if (PLAN_HEADING.test(line)) { flushRun(); continue; }
+    if (weekMatch) {
+      flushRun();
+      const [, weekNo, rest] = weekMatch;
+      const colon = rest.indexOf(":");
+      if (colon > 0) { weeks.push({ week: weekNo, title: rest.slice(0, colon).trim(), text: rest.slice(colon + 1).trim() }); continue; }
+      const next = lines[i + 1];
+      const hasText = next !== undefined && !WEEK_LINE.test(next) && !PLAN_HEADING.test(next) && !/^important\s+note/i.test(next);
+      weeks.push({ week: weekNo, title: rest.trim(), text: hasText ? next : "" });
+      if (hasText) i++;
+      continue;
+    }
+    const noteMatch = line.match(/^important\s+note\s*:?\s*(.*)$/i);
+    if (noteMatch) {
+      flushRun();
+      const parts = noteMatch[1] ? [noteMatch[1]] : [];
+      while (i + 1 < lines.length && !WEEK_LINE.test(lines[i + 1]) && !isHeadingLine(lines[i + 1])) parts.push(lines[++i]);
+      note = parts.join(" ");
+      continue;
+    }
+    const stepMatch = line.match(STEP_LINE);
+    if (stepMatch) {
+      flushRun();
+      const text = i + 1 < lines.length && !STEP_LINE.test(lines[i + 1]) && !WEEK_LINE.test(lines[i + 1]) && !isHeadingLine(lines[i + 1]) ? lines[++i] : "";
+      const last = blocks[blocks.length - 1];
+      const item = { n: stepMatch[1], title: stepMatch[2], text };
+      if (last && last.type === "steps") last.items.push(item); else blocks.push({ type: "steps", items: [item] });
+      continue;
+    }
+    if (isHeadingLine(line)) {
+      flushRun();
+      const title = line.replace(/:$/, "");
+      const items: string[] = [];
+      let k = i + 1;
+      while (k < lines.length && !isHeadingLine(lines[k]) && !STEP_LINE.test(lines[k]) && !WEEK_LINE.test(lines[k]) && !/^important\s+note/i.test(lines[k]) && lines[k].length <= 100 && !/\.\s+\S/.test(lines[k])) items.push(lines[k++]);
+      const looksLikeList = /build|create|make|tool|software|include|get|receive|need|learn|skill|deliver/i.test(title) || items.every((item) => !/[.!]$/.test(item));
+      if (items.length >= 2 && looksLikeList) { sideCards.push({ title, items }); i = k - 1; continue; }
+      blocks.push({ type: "h", text: title });
+      continue;
+    }
+    if (isShortItem(line)) { shortRun.push(line); continue; }
+    flushRun();
+    blocks.push({ type: "p", text: line });
+  }
+  flushRun();
+  return { blocks, weeks, note, sideCards };
+}
+
 function OverviewContent({ project }: { project: Project }) {
+  const { blocks, weeks, note, sideCards } = parseOverview(project.description);
+  const planWeeks = project.duration.match(/^(\d+)/)?.[1] ?? String(weeks.length);
+  const CardIcon = categoryIcon(project.category);
   return (
     <div className="overview-content">
-      <div className="learning-mix">
-        <div className="content-heading"><div><span className="eyebrow eyebrow-dark">THE RIGHT MIX</span><h3>Learn it. Then make it.</h3></div><span className="mix-total">100%<small>HANDS-ON LEARNING</small></span></div>
-        <div className="mix-bar"><span style={{ width: `${project.theory}%` }} /><i style={{ width: `${project.handsOn}%` }} /></div>
-        <div className="mix-legend"><span><i className="legend-theory" />{project.theory}% Theory</span><span><i className="legend-practice" />{project.handsOn}% Hands-on</span></div>
-      </div>
-      {project.description && <div className="description-block"><h3>About this project</h3><p>{project.description}</p></div>}
-      <div className="highlights-block">
-        <div className="content-heading"><div><span className="eyebrow eyebrow-dark">THE GOOD STUFF</span><h3>What makes it worth it</h3></div>        <span className="highlight-counter">01—{String(project.highlights.length).padStart(2, "0")}</span></div>
-        <div className="highlights-grid">
-          {project.highlights.map((highlight, index) => <div className="highlight-item" key={`${index}-${highlight}`}><span className="check-mark"><Check size={14} /></span><span>{highlight}</span></div>)}
+      <div className="overview-grid">
+        <div className="overview-main">
+          <div className="side-box learning-mix">
+            <div className="content-heading"><div><span className="eyebrow eyebrow-dark">THE RIGHT MIX</span><h3>Learn it. Then make it.</h3></div><span className="mix-total">100%<small>HANDS-ON LEARNING</small></span></div>
+            <div className="mix-bar"><span style={{ width: `${project.theory}%` }} /><i style={{ width: `${project.handsOn}%` }} /></div>
+            <div className="mix-legend"><span><i className="legend-theory" />{project.theory}% Theory</span><span><i className="legend-practice" />{project.handsOn}% Hands-on</span></div>
+          </div>
+          {blocks.length > 0 && (
+            <div className="description-block">
+              <span className="eyebrow eyebrow-dark">ABOUT THIS PROJECT</span>
+              <h3>About this project</h3>
+              {blocks.map((block, index) => {
+                if (block.type === "h") return <h4 key={index} className="about-heading">{block.text}</h4>;
+                if (block.type === "p") return <p key={index}>{block.text}</p>;
+                if (block.type === "list") return <ul key={index} className="about-list">{block.items.map((item) => <li key={item}><span className="check-mark"><Check size={13} /></span>{item}</li>)}</ul>;
+                return <div key={index} className="step-grid">{block.items.map((item) => <div className="step-card" key={item.n}><span className="step-number">{item.n}</span><div><strong>{item.title}</strong>{item.text && <p>{item.text}</p>}</div></div>)}</div>;
+              })}
+            </div>
+          )}
+          {weeks.length > 0 && (
+            <div className="plan-block">
+              <h3>{planWeeks}-Week Project Plan</h3>
+              <ol className="plan-timeline">
+                {weeks.map((item) => <li key={item.week}><small>Week {item.week}</small><strong>{item.title}</strong>{item.text && <p>{item.text}</p>}</li>)}
+              </ol>
+            </div>
+          )}
         </div>
+        <aside className="overview-side">
+          {sideCards.map((card, cardIndex) => /tool|software/i.test(card.title) ? (
+            <div className="side-box tools-box" key={card.title}>
+              <h3>{card.title}</h3>
+              <div className="tools-grid">
+                {card.items.map((item) => {
+                  const [name, ...rest] = item.split(/\s+[:–—-]\s+|:\s+/);
+                  return <div className="tool-card" key={item}><strong>{name}</strong>{rest.length > 0 && <span>{rest.join(" – ")}</span>}</div>;
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="side-box build-box" key={card.title}>
+              <div className="build-head">{cardIndex === 0 && <span className="build-icon"><CardIcon size={22} strokeWidth={1.6} /></span>}<h3>{card.title}</h3></div>
+              <ul className="build-list">
+                {card.items.map((item) => <li key={item}><span className="check-dot"><Check size={12} strokeWidth={3} /></span>{item}</li>)}
+              </ul>
+            </div>
+          ))}
+          {note && (
+            <div className="side-box note-box">
+              <h3>Important Note</h3>
+              <p>{note}</p>
+            </div>
+          )}
+          <div className="side-box highlights-block">
+            <div className="content-heading"><div><span className="eyebrow eyebrow-dark">THE GOOD STUFF</span><h3>What makes it worth it</h3></div><span className="highlight-counter">01—{String(project.highlights.length).padStart(2, "0")}</span></div>
+            <div className="highlights-grid">
+              {project.highlights.map((highlight, index) => <div className="highlight-item" key={`${index}-${highlight}`}><span className="check-dot"><Check size={12} strokeWidth={3} /></span><span>{highlight}</span></div>)}
+            </div>
+          </div>
+        </aside>
       </div>
     </div>
   );
