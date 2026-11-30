@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -7,12 +7,9 @@ import {
   BookOpen,
   CalendarDays,
   Check,
-  CheckCircle2,
   ChevronDown,
-  Clock3,
   Code2,
   Compass,
-  GraduationCap,
   Layers3,
   Lightbulb,
   LoaderCircle,
@@ -644,21 +641,73 @@ function ProjectDetails({
 }) {
   const Icon = categoryIcon(project.category);
   const duration = project.duration ? (/^\d+$/.test(project.duration) ? `${project.duration} weeks` : project.duration) : "9 weeks";
+  const durationWeeks = duration.match(/^(\d+)\s*weeks?/i)?.[1];
+  const level = text(firstValue(project.raw, ["level", "difficulty", "difficultyLevel", "experienceLevel"]));
+  const [showFullBio, setShowFullBio] = useState(false);
   return (
     <section className="details-page">
       <div className="details-wrap">
         <button className="back-link" onClick={onBack}><ArrowLeft size={16} /> Back to projects</button>
-        <div className="details-layout">
-          <div className="details-main">
-            <div className="detail-eyebrow"><span className="detail-category"><Icon size={14} />{project.category}</span><span className="detail-separator">/</span><span>{project.mode}</span></div>
+        <div className="detail-intro">
+          <div className="detail-intro-main">
+            <div className="detail-badges">
+              <span className="detail-mode-badge">{project.mode}</span>
+              <span className="detail-category-badge">{project.category}</span>
+              {level && <span>{level}</span>}
+            </div>
             <h1 className="detail-title">{project.title}</h1>
             <p className="detail-subtitle">{project.summary}</p>
-            <button className="mentor-spotlight" onClick={onMentor} disabled={!mentor}>
+          </div>
+          <aside className="detail-mentor">
+            <span className="detail-mentor-label">Mentored by</span>
+            <button className="detail-mentor-name" onClick={onMentor} disabled={!mentor}>
               <Avatar name={mentor?.name ?? project.mentorName} photo={mentor?.photo} size="large" />
-              <span className="spotlight-copy"><small>YOUR PROJECT MENTOR</small><strong>{mentor?.name ?? project.mentorName}{mentor?.verified && <BadgeCheck size={17} />}</strong></span>
-              <span className="spotlight-profile">View mentor profile <ArrowRight size={15} /></span>
+              <strong>{mentor?.name ?? project.mentorName}</strong>
+              {mentor?.verified && <BadgeCheck size={17} />}
             </button>
-
+            {(mentor?.designation || mentor?.company) && (
+              <div className="detail-mentor-facts">
+                {mentor.designation && <span>{mentor.designation}</span>}
+                {mentor.company && <span>{mentor.company}</span>}
+              </div>
+            )}
+            {mentor?.bio && (
+              <p className={`detail-mentor-bio ${showFullBio ? "bio-expanded" : ""}`}>{mentor.bio}</p>
+            )}
+            {mentor?.expertise.length ? (
+              <div className="detail-expertise-tags">
+                {mentor.expertise.slice(0, 6).map((tag) => <span key={tag}>{tag}</span>)}
+              </div>
+            ) : null}
+            {mentor?.bio && (
+              <button className="detail-bio-toggle" onClick={() => setShowFullBio((show) => !show)}>
+                {showFullBio ? "Read less" : "Read more"}
+              </button>
+            )}
+          </aside>
+        </div>
+        <div className="detail-info-bar">
+          <div className="detail-duration">
+            <strong>{durationWeeks ?? duration}</strong>
+            <span>{durationWeeks ? "weeks online classes with career support" : project.weeklyCommitment}</span>
+          </div>
+          <div className="detail-info-item">
+            <small>Batch starts</small>
+            <strong>{project.startDate}</strong>
+            <span>{project.weeklyCommitment}</span>
+          </div>
+          <div className="detail-info-item">
+            <small>Fee starting from</small>
+            <strong>{compactFee(project.fee)}</strong>
+            {project.deadline && <span>Apply by {project.deadline}</span>}
+          </div>
+          <div className="detail-apply">
+            <button className="apply-button" onClick={onApply}>Apply now <ArrowRight size={17} /></button>
+            <span>{project.seats ? `${project.seats} seats left` : "Applications are open"}</span>
+          </div>
+        </div>
+        <div className="details-layout">
+          <div className="details-main">
             <div className="detail-media">
               {project.image ? <img src={project.image} alt={`${project.title} project preview`} /> : (
                 <ProjectArtwork category={project.category} index={2} />
@@ -677,31 +726,10 @@ function ProjectDetails({
               {activeTab === "Weekly Curriculum" && <CurriculumContent items={project.curriculum} />}
             </div>
           </div>
-
-          <aside className="enrollment-card">
-            <div className="enrollment-banner"><span className="banner-spark"><Sparkles size={17} /></span><div><strong>{duration} of doing, learning & growing.</strong><span>Online classes with career support</span></div></div>
-            <div className="enrollment-content">
-              <div className="enrollment-heading"><div><small>YOUR NEXT CHAPTER</small><h2>Make it happen.</h2></div><span className="card-spark"><Sparkles size={19} /></span></div>
-              <div className="metrics-grid">
-                <Metric icon={<CalendarDays size={16} />} label="Batch starts" value={project.startDate} />
-                <Metric icon={<GraduationCap size={16} />} label="Fee starting from" value={compactFee(project.fee)} />
-                <Metric icon={<Clock3 size={16} />} label="Weekly commitment" value={project.weeklyCommitment} />
-                <Metric icon={<CalendarDays size={16} />} label="Apply by" value={project.deadline} />
-              </div>
-              <div className="seats-notice"><span className="live-dot" /><span>{project.seats ? `${project.seats} seats remaining` : "Applications are open"}</span><span className="seat-right">LIMITED COHORT</span></div>
-              <button className="apply-button" onClick={onApply}>Apply now <ArrowRight size={17} /></button>
-              <button className="support-button" onClick={onSupport}>Have a question? <span>Ask Hunar <ArrowUpRight size={14} /></span></button>
-              <div className="secure-note"><CheckCircle2 size={14} /> No commitment until your place is confirmed</div>
-            </div>
-          </aside>
         </div>
       </div>
     </section>
   );
-}
-
-function Metric({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
-  return <div className="metric-tile"><span className="metric-icon">{icon}</span><span className="metric-label">{label}</span><strong>{value}</strong></div>;
 }
 
 function OverviewContent({ project }: { project: Project }) {
@@ -728,7 +756,7 @@ function OutcomeContent({ skills }: { skills: string[] }) {
     <div className="outcomes-content">
       <div className="content-heading"><div><span className="eyebrow eyebrow-dark">SKILLS THAT STICK</span><h3>By the end, you'll be able to…</h3></div><span className="highlight-counter">{String(skills.length).padStart(2, "0")} OUTCOMES</span></div>
       <div className="outcome-grid">{skills.map((skill, index) => (
-        <div className="outcome-card" key={`${index}-${skill}`}><span className={`outcome-icon outcome-${index % 4}`}><span>0{index + 1}</span></span><strong>{skill}</strong><span className="outcome-label">A skill for what's next <ArrowUpRight size={13} /></span></div>
+        <div className="outcome-card" key={`${index}-${skill}`}><span className={`outcome-icon outcome-${index % 4}`}><span>{String(index + 1).padStart(2, "0")}</span></span><strong>{skill}</strong><span className="outcome-label">A skill for what's next <ArrowUpRight size={13} /></span></div>
       ))}</div>
     </div>
   );
