@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -643,6 +643,15 @@ function ProjectDetails({
   const durationWeeks = duration.match(/^(\d+)\s*weeks?/i)?.[1];
   const level = text(firstValue(project.raw, ["level", "difficulty", "difficultyLevel", "experienceLevel"]));
   const [showFullBio, setShowFullBio] = useState(false);
+  const applyRef = useRef<HTMLDivElement>(null);
+  const [floatApply, setFloatApply] = useState(false);
+  useEffect(() => {
+    const node = applyRef.current;
+    if (!node || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => setFloatApply(!entry.isIntersecting && entry.boundingClientRect.top < 0), { threshold: 0 });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [project.id]);
   return (
     <section className="details-page">
       <div className="details-wrap">
@@ -700,8 +709,8 @@ function ProjectDetails({
             <strong>{compactFee(project.fee)}</strong>
             {project.deadline && <span>Apply by {project.deadline}</span>}
           </div>
-          <div className="detail-apply">
-            <button className="apply-button" onClick={onApply}>Apply now <ArrowRight size={17} /></button>
+          <div className="detail-apply" ref={applyRef}>
+            <button className="cta-button" onClick={onApply}><span>Apply now</span><ArrowRight size={18} strokeWidth={2.4} /></button>
             <span>{project.seats ? `${project.seats} seats left` : "Applications are open"}</span>
           </div>
         </div>
@@ -718,6 +727,13 @@ function ProjectDetails({
             </div>
           </div>
         </div>
+      </div>
+      <div className={`float-apply${floatApply ? " is-visible" : ""}`} aria-hidden={!floatApply}>
+        <div className="float-apply-info">
+          <strong>{compactFee(project.fee)}</strong>
+          {project.seats && <span className="seats-pill"><i />{project.seats} seats left</span>}
+        </div>
+        <button className="cta-button" onClick={onApply} tabIndex={floatApply ? 0 : -1}><span>Apply now</span><ArrowRight size={18} strokeWidth={2.4} /></button>
       </div>
     </section>
   );
@@ -786,7 +802,7 @@ function parseOverview(raw: string) {
       const title = line.replace(/:$/, "");
       const items: string[] = [];
       let k = i + 1;
-      while (k < lines.length && !isHeadingLine(lines[k]) && !STEP_LINE.test(lines[k]) && !WEEK_LINE.test(lines[k]) && !/^important\s+note/i.test(lines[k]) && lines[k].length <= 100 && !/\.\s+\S/.test(lines[k])) items.push(lines[k++]);
+      while (k < lines.length && !isHeadingLine(lines[k]) && !PLAN_HEADING.test(lines[k]) && !STEP_LINE.test(lines[k]) && !WEEK_LINE.test(lines[k]) && !/^important\s+note/i.test(lines[k]) && lines[k].length <= 100 && !/\.\s+\S/.test(lines[k])) items.push(lines[k++]);
       const looksLikeList = /build|create|make|tool|software|include|get|receive|need|learn|skill|deliver/i.test(title) || items.every((item) => !/[.!]$/.test(item));
       if (items.length >= 2 && looksLikeList) { sideCards.push({ title, items }); i = k - 1; continue; }
       blocks.push({ type: "h", text: title });
@@ -800,72 +816,150 @@ function parseOverview(raw: string) {
   return { blocks, weeks, note, sideCards };
 }
 
+const slug = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const TOOL_TINTS = ["#d9efe5", "#fdeab0", "#d6e8f3", "#f6dccf", "#e3dcf3"];
+
+function MixDonut({ theory, handsOn }: { theory: number; handsOn: number }) {
+  const radius = 52;
+  const circumference = 2 * Math.PI * radius;
+  const total = theory + handsOn || 1;
+  const handsLength = (handsOn / total) * circumference;
+  const theoryLength = (theory / total) * circumference;
+  return (
+    <svg className="ov2-donut" viewBox="0 0 140 140" role="img" aria-label={`${theory}% theory, ${handsOn}% hands-on`}>
+      <circle cx="70" cy="70" r={radius} fill="none" stroke="#f3c64f" strokeWidth="16" strokeDasharray={`${theoryLength} ${circumference}`} strokeDashoffset={-handsLength} />
+      <circle cx="70" cy="70" r={radius} fill="none" stroke="#0a6b4f" strokeWidth="16" strokeLinecap="butt" strokeDasharray={`${handsLength} ${circumference}`} transform="rotate(-90 70 70)" />
+      <text x="70" y="68" textAnchor="middle" className="ov2-donut-num">{handsOn}%</text>
+      <text x="70" y="86" textAnchor="middle" className="ov2-donut-sub">hands-on</text>
+    </svg>
+  );
+}
+
+function WeekExplorer({ weeks, title }: { weeks: WeekItem[]; title: string }) {
+  const [active, setActive] = useState(0);
+  const current = weeks[Math.min(active, weeks.length - 1)];
+  return (
+    <div className="ov2-weeks">
+      <h3 className="ov2-h">{title}</h3>
+      <div className="ov2-week-track" role="tablist" aria-label={title}>
+        {weeks.map((item, index) => (
+          <button key={item.week} role="tab" aria-selected={index === active} className={`ov2-week-stone${index === active ? " is-active" : ""}${index < active ? " is-done" : ""}`} onClick={() => setActive(index)}>
+            <span>{item.week}</span>
+          </button>
+        ))}
+      </div>
+      <div className="ov2-week-panel" role="tabpanel">
+        <div className="ov2-week-big" aria-hidden="true">{current.week}</div>
+        <div className="ov2-week-body">
+          <small>Week {current.week}</small>
+          <strong>{current.title}</strong>
+          {current.text && <p>{current.text}</p>}
+        </div>
+        <div className="ov2-week-nav">
+          <button onClick={() => setActive(Math.max(active - 1, 0))} disabled={active === 0} aria-label="Previous week"><ArrowLeft size={18} /></button>
+          <button onClick={() => setActive(Math.min(active + 1, weeks.length - 1))} disabled={active === weeks.length - 1} aria-label="Next week"><ArrowRight size={18} /></button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function OverviewContent({ project }: { project: Project }) {
   const { blocks, weeks, note, sideCards } = parseOverview(project.description);
   const planWeeks = project.duration.match(/^(\d+)/)?.[1] ?? String(weeks.length);
-  const CardIcon = categoryIcon(project.category);
+  const planTitle = `${planWeeks}-Week Project Plan`;
+  const [activeSection, setActiveSection] = useState("");
+
+  const sections: { id: string; label: string }[] = [];
+  if (blocks.length) sections.push({ id: "ov-about", label: "About this project" });
+  blocks.forEach((block, index) => {
+    if (block.type === "steps" && blocks[index - 1]?.type === "h") sections.push({ id: `ov-steps-${index}`, label: (blocks[index - 1] as { text: string }).text });
+  });
+  sideCards.forEach((card) => sections.push({ id: `ov-${slug(card.title)}`, label: card.title }));
+  if (weeks.length) sections.push({ id: "ov-plan", label: planTitle });
+  if (project.highlights.length) sections.push({ id: "ov-worth", label: "What makes it worth it" });
+  if (note) sections.push({ id: "ov-note", label: "Important Note" });
+
+  useEffect(() => {
+    const nodes = sections.map((section) => document.getElementById(section.id)).filter((node): node is HTMLElement => Boolean(node));
+    if (!nodes.length || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      const visible = entries.filter((entry) => entry.isIntersecting).sort((x, y) => x.boundingClientRect.top - y.boundingClientRect.top)[0];
+      if (visible) setActiveSection(visible.target.id);
+    }, { rootMargin: "-90px 0px -60% 0px" });
+    nodes.forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, [project.id, sections.length]);
+
+  const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+
   return (
-    <div className="overview-content">
-      <div className="overview-grid">
-        <div className="overview-main">
-          <div className="side-box learning-mix">
-            <div className="content-heading"><div><span className="eyebrow eyebrow-dark">THE RIGHT MIX</span><h3>Learn it. Then make it.</h3></div><span className="mix-total">100%<small>HANDS-ON LEARNING</small></span></div>
-            <div className="mix-bar"><span style={{ width: `${project.theory}%` }} /><i style={{ width: `${project.handsOn}%` }} /></div>
-            <div className="mix-legend"><span><i className="legend-theory" />{project.theory}% Theory</span><span><i className="legend-practice" />{project.handsOn}% Hands-on</span></div>
+    <div className="ov2">
+      <nav className="ov2-rail" aria-label="On this page">
+        {sections.map((section) => <button key={section.id} className={activeSection === section.id ? "is-active" : ""} onClick={() => jump(section.id)}>{section.label}</button>)}
+      </nav>
+      <div className="ov2-flow">
+        <div className="ov2-mix">
+          <MixDonut theory={project.theory} handsOn={project.handsOn} />
+          <div>
+            <h3 className="ov2-mix-title">Learn it. Then make it.</h3>
+            <p className="ov2-mix-badge"><b>100%</b> HANDS-ON LEARNING</p>
+            <div className="ov2-legend"><span><i className="dot-theory" />{project.theory}% Theory</span><span><i className="dot-hands" />{project.handsOn}% Hands-on</span></div>
           </div>
-          {blocks.length > 0 && (
-            <div className="description-block">
-              <span className="eyebrow eyebrow-dark">ABOUT THIS PROJECT</span>
-              <h3>About this project</h3>
-              {blocks.map((block, index) => {
-                if (block.type === "h") return <h4 key={index} className="about-heading">{block.text}</h4>;
-                if (block.type === "p") return <p key={index}>{block.text}</p>;
-                if (block.type === "list") return <ul key={index} className="about-list">{block.items.map((item) => <li key={item}><span className="check-mark"><Check size={13} /></span>{item}</li>)}</ul>;
-                return <div key={index} className="step-grid">{block.items.map((item) => <div className="step-card" key={item.n}><span className="step-number">{item.n}</span><div><strong>{item.title}</strong>{item.text && <p>{item.text}</p>}</div></div>)}</div>;
-              })}
-            </div>
-          )}
-          {weeks.length > 0 && (
-            <div className="plan-block">
-              <h3>{planWeeks}-Week Project Plan</h3>
-              <ol className="plan-timeline">
-                {weeks.map((item) => <li key={item.week}><small>Week {item.week}</small><strong>{item.title}</strong>{item.text && <p>{item.text}</p>}</li>)}
-              </ol>
-            </div>
-          )}
         </div>
-        <aside className="overview-side">
-          {sideCards.map((card, cardIndex) => /tool|software/i.test(card.title) ? (
-            <div className="side-box tools-box" key={card.title}>
-              <h3>{card.title}</h3>
-              <div className="tools-grid">
-                {card.items.map((item) => {
-                  const [name, ...rest] = item.split(/\s+[:–—-]\s+|:\s+/);
-                  return <div className="tool-card" key={item}><strong>{name}</strong>{rest.length > 0 && <span>{rest.join(" – ")}</span>}</div>;
-                })}
-              </div>
-            </div>
-          ) : (
-            <div className="side-box build-box" key={card.title}>
-              <div className="build-head">{cardIndex === 0 && <span className="build-icon"><CardIcon size={22} strokeWidth={1.6} /></span>}<h3>{card.title}</h3></div>
-              <ul className="build-list">
-                {card.items.map((item) => <li key={item}><span className="check-dot"><Check size={12} strokeWidth={3} /></span>{item}</li>)}
-              </ul>
-            </div>
-          ))}
-          {note && (
-            <div className="side-box note-box">
-              <h3>Important Note</h3>
-              <p>{note}</p>
-            </div>
-          )}
-          <div className="side-box highlights-block">
-            <div className="content-heading"><div><span className="eyebrow eyebrow-dark">THE GOOD STUFF</span><h3>What makes it worth it</h3></div><span className="highlight-counter">01—{String(project.highlights.length).padStart(2, "0")}</span></div>
-            <div className="highlights-grid">
-              {project.highlights.map((highlight, index) => <div className="highlight-item" key={`${index}-${highlight}`}><span className="check-dot"><Check size={12} strokeWidth={3} /></span><span>{highlight}</span></div>)}
-            </div>
-          </div>
-        </aside>
+
+        {blocks.length > 0 && (
+          <section id="ov-about" className="ov2-section ov2-about">
+            <h3 className="ov2-h ov2-h-xl">About this project</h3>
+            {blocks.map((block, index) => {
+              if (block.type === "h") return <h4 key={index} className="ov2-sub">{block.text}</h4>;
+              if (block.type === "p") return <p key={index} className={index <= 1 ? "ov2-lead" : undefined}>{block.text}</p>;
+              if (block.type === "list") return <ul key={index} className="ov2-chips">{block.items.map((item) => <li key={item}>{item}</li>)}</ul>;
+              return (
+                <ol key={index} id={`ov-steps-${index}`} className="ov2-steps">
+                  {block.items.map((item) => <li key={item.n}><span className="ov2-step-n">{item.n}</span><strong>{item.title}</strong>{item.text && <p>{item.text}</p>}</li>)}
+                </ol>
+              );
+            })}
+          </section>
+        )}
+
+        {sideCards.map((card, cardIndex) => /tool|software/i.test(card.title) ? (
+          <section id={`ov-${slug(card.title)}`} className="ov2-section" key={card.title}>
+            <h3 className="ov2-h">{card.title}</h3>
+            <ul className="ov2-tools">
+              {card.items.map((item, index) => {
+                const [name, ...rest] = item.split(/\s+[:–—-]\s+|:\s+/);
+                return <li key={item}><span className="ov2-tool-tile" style={{ background: TOOL_TINTS[index % TOOL_TINTS.length] }}>{name.charAt(0).toUpperCase()}</span><span><strong>{name}</strong>{rest.length > 0 && <small>{rest.join(" – ")}</small>}</span></li>;
+              })}
+            </ul>
+          </section>
+        ) : (
+          <section id={`ov-${slug(card.title)}`} className="ov2-section" key={`${card.title}-${cardIndex}`}>
+            <h3 className="ov2-h">{card.title}</h3>
+            <ul className="ov2-build">
+              {card.items.map((item, index) => <li key={item} style={{ ["--edge" as string]: ["#0a6b4f", "#f3c64f", "#3d8fb0", "#d9774a"][index % 4] }}><Check size={15} strokeWidth={3} /><span>{item}</span></li>)}
+            </ul>
+          </section>
+        ))}
+
+        {weeks.length > 0 && <section id="ov-plan" className="ov2-section"><WeekExplorer key={project.id} weeks={weeks} title={planTitle} /></section>}
+
+        {project.highlights.length > 0 && (
+          <section id="ov-worth" className="ov2-section">
+            <h3 className="ov2-h">What makes it worth it</h3>
+            <ul className="ov2-worth">
+              {project.highlights.map((highlight, index) => <li key={`${index}-${highlight}`}><Check size={15} strokeWidth={3} />{highlight}</li>)}
+            </ul>
+          </section>
+        )}
+
+        {note && (
+          <aside id="ov-note" className="ov2-note">
+            <strong>Important Note</strong>
+            <p>{note}</p>
+          </aside>
+        )}
       </div>
     </div>
   );
