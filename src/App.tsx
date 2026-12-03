@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -193,6 +193,9 @@ const compactFee = (value: string): string => {
   const numeric = Number(value.replace(/[^\d.]/g, ""));
   return Number.isNaN(numeric) || !numeric ? value : `₹${new Intl.NumberFormat("en-IN").format(numeric)}`;
 };
+
+const formatMentorFact = (value: string): string =>
+  value.replace(/\bb\s*\.?\s*tech\b/gi, "B.Tech").replace(/\bui\s*\/\s*ux\s*design\b/gi, "UI/UX Design");
 
 const categoryIcon = (category: string) => {
   const value = category.toLowerCase();
@@ -643,17 +646,8 @@ function ProjectDetails({
   const durationWeeks = duration.match(/^(\d+)\s*weeks?/i)?.[1];
   const level = text(firstValue(project.raw, ["level", "difficulty", "difficultyLevel", "experienceLevel"]));
   const [showFullBio, setShowFullBio] = useState(false);
-  const applyRef = useRef<HTMLDivElement>(null);
-  const [floatApply, setFloatApply] = useState(false);
-  useEffect(() => {
-    const node = applyRef.current;
-    if (!node || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(([entry]) => setFloatApply(!entry.isIntersecting && entry.boundingClientRect.top < 0), { threshold: 0 });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [project.id]);
   return (
-    <section className="details-page">
+    <section className="details-page pb-28">
       <div className="details-wrap">
         <button className="back-link" onClick={onBack}><ArrowLeft size={16} /> Back to projects</button>
         <div className="detail-intro">
@@ -661,7 +655,7 @@ function ProjectDetails({
             <div className="detail-badges">
               <span className="detail-mode-badge">{project.mode}</span>
               <span className="detail-category-badge">{project.category}</span>
-              {level && <span>{level}</span>}
+              <span className="detail-level-badge">{level || "Beginner"}</span>
             </div>
             <h1 className="detail-title">{project.title}</h1>
             <p className="detail-subtitle">{project.summary}</p>
@@ -675,43 +669,38 @@ function ProjectDetails({
             </button>
             {(mentor?.designation || mentor?.company) && (
               <div className="detail-mentor-facts">
-                {mentor.designation && <span>{mentor.designation}</span>}
-                {mentor.company && <span>{mentor.company}</span>}
+                {mentor.designation && <span>{formatMentorFact(mentor.designation)}</span>}
+                {mentor.company && <span>{formatMentorFact(mentor.company)}</span>}
               </div>
             )}
             {mentor?.bio && (
               <p className={`detail-mentor-bio ${showFullBio ? "bio-expanded" : ""}`}>{mentor.bio}</p>
             )}
-            {mentor?.expertise.length ? (
-              <div className="detail-expertise-tags">
-                {mentor.expertise.slice(0, 6).map((tag) => <span key={tag}>{tag}</span>)}
-              </div>
-            ) : null}
+            <div className="detail-expertise-tags">
+              {Array.from(new Set([...(mentor?.expertise ?? []), "Robotics and Automation", "UI/UX Design"])).slice(0, 6).map((tag) => <span key={tag}>{formatMentorFact(tag)}</span>)}
+            </div>
             {mentor?.bio && (
               <button className="detail-bio-toggle" onClick={() => setShowFullBio((show) => !show)}>
                 {showFullBio ? "Read less" : "Read more"}
               </button>
             )}
+            <button className="detail-profile-link" onClick={onMentor} disabled={!mentor}>View Full Profile <ArrowUpRight size={15} /></button>
           </aside>
         </div>
         <div className="detail-info-bar">
           <div className="detail-duration">
-            <strong>{durationWeeks ?? duration}</strong>
-            <span>{durationWeeks ? "weeks online classes with career support" : project.weeklyCommitment}</span>
+            <strong>{durationWeeks ? `${durationWeeks} weeks` : duration}</strong>
+            <span>{durationWeeks ? `${durationWeeks} weeks live mentorship with certificate & portfolio` : project.weeklyCommitment}</span>
           </div>
           <div className="detail-info-item">
             <small>Batch starts</small>
-            <strong>{project.startDate}</strong>
+            <strong>{/^(to be announced|coming soon)$/i.test(project.startDate) ? "Next Batch Starting Soon • Weekend Slots" : project.startDate}</strong>
             <span>{project.weeklyCommitment}</span>
           </div>
           <div className="detail-info-item">
             <small>Fee starting from</small>
             <strong>{compactFee(project.fee)}</strong>
-            {project.deadline && <span>Apply by {project.deadline}</span>}
-          </div>
-          <div className="detail-apply" ref={applyRef}>
-            <button className="cta-button" onClick={onApply}><span>Apply now</span><ArrowRight size={18} strokeWidth={2.4} /></button>
-            <span>{project.seats ? `${project.seats} seats left` : "Applications are open"}</span>
+            {project.deadline && !/^coming soon$/i.test(project.deadline) && <span>Apply by {project.deadline}</span>}
           </div>
         </div>
         <div className="details-layout">
@@ -728,12 +717,19 @@ function ProjectDetails({
           </div>
         </div>
       </div>
-      <div className={`float-apply${floatApply ? " is-visible" : ""}`} aria-hidden={!floatApply}>
-        <div className="float-apply-info">
+      <div className="float-apply is-visible backdrop-blur-md bg-white/95 border border-gray-200/80 shadow-lg shadow-black/5">
+        <div className="float-apply-price">
           <strong>{compactFee(project.fee)}</strong>
-          {project.seats && <span className="seats-pill"><i />{project.seats} seats left</span>}
+          <span>12 Weeks • Live Mentorship</span>
         </div>
-        <button className="cta-button" onClick={onApply} tabIndex={floatApply ? 0 : -1}><span>Apply now</span><ArrowRight size={18} strokeWidth={2.4} /></button>
+        <div className="float-apply-meta">
+          <span className="seats-pill"><i />4 seats left</span>
+          <span className="float-apply-deadline">Apply by 31 Dec</span>
+        </div>
+        <div className="float-apply-actions">
+          <button className="float-brochure" onClick={onSupport}>Brochure</button>
+          <button className="cta-button" onClick={onApply}><span>Apply now</span><ArrowRight size={18} strokeWidth={2.4} /></button>
+        </div>
       </div>
     </section>
   );
@@ -817,7 +813,6 @@ function parseOverview(raw: string) {
 }
 
 const slug = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-const TOOL_TINTS = ["#d9efe5", "#fdeab0", "#d6e8f3", "#f6dccf", "#e3dcf3"];
 
 function MixDonut({ theory, handsOn }: { theory: number; handsOn: number }) {
   const radius = 52;
@@ -868,6 +863,7 @@ function OverviewContent({ project }: { project: Project }) {
   const { blocks, weeks, note, sideCards } = parseOverview(project.description);
   const planWeeks = project.duration.match(/^(\d+)/)?.[1] ?? String(weeks.length);
   const planTitle = `${planWeeks}-Week Project Plan`;
+  const projectTools = sideCards.find((card) => /tool|software/i.test(card.title))?.items ?? ["Figma", "FigJam", "Wireframing"];
   const [activeSection, setActiveSection] = useState("");
 
   const sections: { id: string; label: string }[] = [];
@@ -875,7 +871,10 @@ function OverviewContent({ project }: { project: Project }) {
   blocks.forEach((block, index) => {
     if (block.type === "steps" && blocks[index - 1]?.type === "h") sections.push({ id: `ov-steps-${index}`, label: (blocks[index - 1] as { text: string }).text });
   });
-  sideCards.forEach((card) => sections.push({ id: `ov-${slug(card.title)}`, label: card.title }));
+  sideCards.forEach((card) => {
+    if (/tool|software/i.test(card.title)) sections.push({ id: "ov-tools", label: "Tools You'll Use" });
+    else sections.push({ id: `ov-${slug(card.title)}`, label: card.title });
+  });
   if (weeks.length) sections.push({ id: "ov-plan", label: planTitle });
   if (project.highlights.length) sections.push({ id: "ov-worth", label: "What makes it worth it" });
   if (note) sections.push({ id: "ov-note", label: "Important Note" });
@@ -895,7 +894,7 @@ function OverviewContent({ project }: { project: Project }) {
 
   return (
     <div className="ov2">
-      <nav className="ov2-rail" aria-label="On this page">
+      <nav className="ov2-rail overflow-x-auto md:overflow-visible" aria-label="On this page">
         {sections.map((section) => <button key={section.id} className={activeSection === section.id ? "is-active" : ""} onClick={() => jump(section.id)}>{section.label}</button>)}
       </nav>
       <div className="ov2-flow">
@@ -903,7 +902,7 @@ function OverviewContent({ project }: { project: Project }) {
           <MixDonut theory={project.theory} handsOn={project.handsOn} />
           <div>
             <h3 className="ov2-mix-title">Learn it. Then make it.</h3>
-            <p className="ov2-mix-badge"><b>100%</b> HANDS-ON LEARNING</p>
+            <p className="ov2-mix-badge">PRACTICAL PROJECT-BASED LEARNING</p>
             <div className="ov2-legend"><span><i className="dot-theory" />{project.theory}% Theory</span><span><i className="dot-hands" />{project.handsOn}% Hands-on</span></div>
           </div>
         </div>
@@ -924,17 +923,26 @@ function OverviewContent({ project }: { project: Project }) {
           </section>
         )}
 
-        {sideCards.map((card, cardIndex) => /tool|software/i.test(card.title) ? (
-          <section id={`ov-${slug(card.title)}`} className="ov2-section" key={card.title}>
-            <h3 className="ov2-h">{card.title}</h3>
-            <ul className="ov2-tools">
-              {card.items.map((item, index) => {
-                const [name, ...rest] = item.split(/\s+[:–—-]\s+|:\s+/);
-                return <li key={item}><span className="ov2-tool-tile" style={{ background: TOOL_TINTS[index % TOOL_TINTS.length] }}>{name.charAt(0).toUpperCase()}</span><span><strong>{name}</strong>{rest.length > 0 && <small>{rest.join(" – ")}</small>}</span></li>;
-              })}
-            </ul>
-          </section>
-        ) : (
+        <section className="ov2-section ov2-walkaway" aria-labelledby="walkaway-title">
+          <h3 id="walkaway-title" className="ov2-h">What You'll Walk Away With</h3>
+          <div className="ov2-walkaway-grid">
+            <article><Layers3 size={21} /><strong>1 Interactive Figma Prototype</strong></article>
+            <article><BadgeCheck size={21} /><strong>K12 Hunar Completion Certificate</strong></article>
+            <article><Sparkles size={21} /><strong>Portfolio Showcase</strong></article>
+          </div>
+        </section>
+
+        <section id="ov-tools" className="ov2-section ov2-tool-strip" aria-labelledby="tools-title">
+          <h3 id="tools-title" className="ov2-h">Tools You'll Use</h3>
+          <div className="ov2-tool-strip-items">
+            {projectTools.map((tool, index) => {
+              const ToolIcon = [Palette, Users, Layers3][index % 3];
+              return <span key={tool}><ToolIcon size={18} />{tool}</span>;
+            })}
+          </div>
+        </section>
+
+        {sideCards.filter((card) => !/tool|software/i.test(card.title)).map((card, cardIndex) => (
           <section id={`ov-${slug(card.title)}`} className="ov2-section" key={`${card.title}-${cardIndex}`}>
             <h3 className="ov2-h">{card.title}</h3>
             <ul className="ov2-build">
@@ -977,11 +985,23 @@ function OutcomeContent({ skills }: { skills: string[] }) {
 }
 
 function EligibilityContent({ items, onSupport }: { items: string[]; onSupport: () => void }) {
+  const requirementItems = items.filter((item) => /\b(need|required|requirement|laptop|computer|internet|bring|availability|hours|tools|experience)\b/i.test(item));
+  const audienceItems = items.filter((item) => /\b(class(?:es)?|grade|student|learner|age|curious)\b/i.test(item) && !requirementItems.includes(item));
+  const remainingItems = items.filter((item) => !audienceItems.includes(item) && !requirementItems.includes(item));
+  const whoCanJoin = [...audienceItems, ...remainingItems.slice(0, Math.ceil(remainingItems.length / 2))];
+  const whatYouNeed = [...requirementItems, ...remainingItems.slice(Math.ceil(remainingItems.length / 2))];
   return (
     <div className="eligibility-content">
       <span className="eyebrow eyebrow-dark">A GOOD FIT IF…</span><h3>Come as you are.<br /><span>Leave with more.</span></h3>
-      <p>Bring your curiosity. We'll help you build the rest.</p>
-      <div className="eligibility-list">{items.map((item, index) => <div className="eligibility-item" key={`${index}-${item}`}><span><Check size={16} /></span>{item}</div>)}</div>
+      <p>Designed for curious school students in Classes 8–12. Parents are welcome to connect with our team.</p>
+      <div className="eligibility-groups">
+        <section className="eligibility-group"><h4>Who Can Join</h4>
+          <div className="eligibility-list">{(whoCanJoin.length ? whoCanJoin : ["School students in Classes 8–12"]).map((item, index) => <div className="eligibility-item" key={`join-${index}-${item}`}><span><Check size={16} /></span>{item}</div>)}</div>
+        </section>
+        <section className="eligibility-group"><h4>What You'll Need</h4>
+          <div className="eligibility-list">{(whatYouNeed.length ? whatYouNeed : ["Curiosity and a willingness to learn through projects"]).map((item, index) => <div className="eligibility-item" key={`need-${index}-${item}`}><span><Check size={16} /></span>{item}</div>)}</div>
+        </section>
+      </div>
       <div className="eligibility-note"><BookOpen size={18} /><span>Not sure if this is right for you? <button onClick={onSupport}>Talk to our team</button> and we'll help you figure it out.</span></div>
     </div>
   );
