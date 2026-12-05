@@ -13,6 +13,7 @@ import {
   Layers3,
   Lightbulb,
   LoaderCircle,
+  MapPin,
   Menu,
   Palette,
   Search,
@@ -30,6 +31,8 @@ type Mentor = {
   photo: string;
   designation: string;
   company: string;
+  experience: string;
+  location: string;
   bio: string;
   expertise: string[];
   verified: boolean;
@@ -126,18 +129,44 @@ const formatDate = (value: unknown): string => {
   return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" }).format(date);
 };
 
+const normalizeExperience = (value: unknown): string => {
+  const raw = text(value).trim().replace(/experiance/gi, "experience").replace(/\s+/g, " ");
+  if (!raw) return "Not specified";
+  const normalized = raw.replace(/\bexperience(?:\s+experience)+\b/gi, "experience");
+  if (typeof value === "number") return `${normalized} ${value === 1 ? "year" : "years"} of experience`;
+  if (/^\d+(?:\.\d+)?\+?\s*(?:years?|months?)$/i.test(normalized)) return `${normalized} of experience`;
+  if (/\bexperience\b/i.test(normalized)) return normalized;
+  if (/^\d+(?:\.\d+)?\+?$/.test(normalized)) return `${normalized} ${Number(normalized) === 1 ? "year" : "years"} of experience`;
+  return normalized;
+};
+
 const normalizeMentor = (source: JsonRecord, index: number): Mentor => {
   const name = text(firstValue(source, ["fullName", "name", "mentorName", "displayName"]), "Hunar mentor");
-  const experience = firstValue(source, ["expertise", "skills", "specializations", "areasOfExpertise"]);
+  const expertiseValue = firstValue(source, ["expertise", "skills", "specializations", "areasOfExpertise"]);
   const photo = text(firstValue(source, ["profilePhoto", "profilePicture", "photoUrl", "avatar", "imageUrl", "profileImage", "profileImageUrl"]));
+  const experienceValue = firstValue(source, ["experience", "yearsOfExperience", "experienceYears", "totalExperience"]);
+  const experienceRecord = record(experienceValue);
+  const experienceText = experienceValue !== null && typeof experienceValue === "object"
+    ? firstValue(experienceRecord, ["years", "yearsOfExperience", "duration", "label", "totalExperience"])
+    : experienceValue;
+  const locationValue = firstValue(source, ["location", "basedIn", "currentLocation", "address"]);
+  const locationRecord = record(locationValue);
+  const location = typeof locationValue === "string"
+    ? locationValue
+    : [firstValue(locationRecord, ["city"]), firstValue(locationRecord, ["state"]), firstValue(locationRecord, ["country"])]
+      .map((part) => text(part))
+      .filter(Boolean)
+      .join(", ") || text(firstValue(source, ["city", "state", "country"]));
   return {
     id: text(firstValue(source, ["id", "_id", "mentorId", "mentorProfileId", "userId"]), `mentor-${index}`),
     name,
     photo,
     designation: text(firstValue(source, ["designation", "jobTitle", "role", "position", "qualification"])),
-    company: text(firstValue(source, ["company", "organization", "organisation", "companyName"]) ?? (source.experience ? `${text(source.experience)} experience` : "")),
+    company: text(firstValue(source, ["company", "organization", "organisation", "companyName"])),
+    experience: normalizeExperience(experienceText),
+    location,
     bio: text(firstValue(source, ["bio", "about", "description", "summary", "aboutUs"])),
-    expertise: strings(experience ?? firstValue(source, ["skillsExpertise"])),
+    expertise: strings(expertiseValue ?? firstValue(source, ["skillsExpertise"])),
     verified: firstValue(source, ["verified", "isVerified", "isApproved"]) !== false,
     raw: source,
   };
@@ -207,6 +236,16 @@ const categoryIcon = (category: string) => {
 
 const categoryTone = (index: number) => ["mint", "lavender", "peach", "blue"][index % 4];
 
+const mentorIdFromPath = (): string | null => {
+  const match = window.location.pathname.match(/^\/mentors\/([^/]+)\/?$/);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+};
+
 function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [mentors, setMentors] = useState<Mentor[]>([]);
@@ -216,9 +255,10 @@ function App() {
   const [mentorLoading, setMentorLoading] = useState(false);
   const [search, setSearch] = useState("");
   const [activeCategory, setActiveCategory] = useState("All projects");
-  const [activeView, setActiveView] = useState<"projects" | "mentors">("projects");
+  const [activeView, setActiveView] = useState<"projects" | "mentors">(() => window.location.pathname.startsWith("/mentors") ? "mentors" : "projects");
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
-  const [selectedMentor, setSelectedMentor] = useState<Mentor | null>(null);
+  const [profileMentorId, setProfileMentorId] = useState<string | null>(() => mentorIdFromPath());
+  const selectedMentor = profileMentorId ? mentors.find((mentor) => mentor.id === profileMentorId) ?? null : null;
   const [activeTab, setActiveTab] = useState<TabName>("Overview");
   const [dialog, setDialog] = useState<"apply" | "support" | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -264,11 +304,23 @@ function App() {
   }, []);
 
   useEffect(() => {
-    document.body.style.overflow = selectedMentor || dialog ? "hidden" : "";
+    const syncLocation = () => {
+      const mentorId = mentorIdFromPath();
+      setProfileMentorId(mentorId);
+      setSelectedProject(null);
+      setActiveView(window.location.pathname.startsWith("/mentors") ? "mentors" : "projects");
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener("popstate", syncLocation);
+    return () => window.removeEventListener("popstate", syncLocation);
+  }, []);
+
+  useEffect(() => {
+    document.body.style.overflow = dialog ? "hidden" : "";
     return () => {
       document.body.style.overflow = "";
     };
-  }, [selectedMentor, dialog]);
+  }, [dialog]);
 
   const visibleProjects = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -297,7 +349,32 @@ function App() {
 
   const openMentor = (project: Project) => {
     const mentor = matchMentor(project);
-    if (mentor) setSelectedMentor(mentor);
+    if (mentor) openMentorProfile(mentor);
+  };
+
+  const openMentorProfile = (mentor: Mentor) => {
+    window.history.pushState({ mentorProfile: true }, "", `/mentors/${encodeURIComponent(mentor.id)}`);
+    setProfileMentorId(mentor.id);
+    setSelectedProject(null);
+    setActiveView("mentors");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const navigateToMentors = (replace = false) => {
+    if (replace) window.history.replaceState({}, "", "/mentors");
+    else if (window.location.pathname !== "/mentors") window.history.pushState({}, "", "/mentors");
+    setProfileMentorId(null);
+    setSelectedProject(null);
+    setActiveView("mentors");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const navigateToProjects = () => {
+    if (window.location.pathname !== "/") window.history.pushState({}, "", "/");
+    setProfileMentorId(null);
+    setSelectedProject(null);
+    setActiveView("projects");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const tabs: TabName[] = selectedProject?.curriculum.length
@@ -308,13 +385,13 @@ function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="nav-inner">
-          <a className="brand" href="#" onClick={(event) => { event.preventDefault(); setSelectedProject(null); setActiveView("projects"); }}>
+          <a className="brand" href="/" onClick={(event) => { event.preventDefault(); navigateToProjects(); }}>
             <span className="brand-mark"><Layers3 size={20} strokeWidth={2.25} /></span>
             <span className="brand-name">k12<span>hunar</span></span>
           </a>
           <nav className={`main-nav ${mobileMenuOpen ? "nav-open" : ""}`} aria-label="Main navigation">
-            <button className={`nav-link ${activeView === "projects" ? "nav-link-active" : ""}`} onClick={() => { setSelectedProject(null); setActiveView("projects"); setMobileMenuOpen(false); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Project</button>
-            <button className={`nav-link ${activeView === "mentors" ? "nav-link-active" : ""}`} onClick={() => { setSelectedProject(null); setActiveView("mentors"); setMobileMenuOpen(false); window.scrollTo({ top: 0, behavior: "smooth" }); void loadMentors(); }}>Mentor</button>
+            <button className={`nav-link ${activeView === "projects" ? "nav-link-active" : ""}`} onClick={() => { navigateToProjects(); setMobileMenuOpen(false); }}>Project</button>
+            <button className={`nav-link ${activeView === "mentors" ? "nav-link-active" : ""}`} onClick={() => { navigateToMentors(); setMobileMenuOpen(false); void loadMentors(); }}>Mentor</button>
             <button className="nav-link" onClick={() => { setDialog("support"); setMobileMenuOpen(false); }}>Scholarship</button>
           </nav>
           <div className="nav-actions">
@@ -328,7 +405,25 @@ function App() {
       </header>
 
       <main>
-        {selectedProject ? (
+        {profileMentorId ? (
+          <MentorProfile
+            mentor={selectedMentor}
+            projects={selectedMentor ? projects.filter((project) => project.mentorId === selectedMentor.id || project.mentorName.toLowerCase() === selectedMentor.name.toLowerCase()) : []}
+            loading={loading || mentorLoading}
+            error={mentorError}
+            projectError={error}
+            onRetry={() => void loadMentors()}
+            onRetryProjects={() => void loadData()}
+            onBack={() => navigateToMentors(true)}
+            onRequest={() => setDialog("support")}
+            onProject={(project) => {
+              window.history.pushState({}, "", "/");
+              setProfileMentorId(null);
+              setActiveView("projects");
+              openProject(project);
+            }}
+          />
+        ) : selectedProject ? (
           <ProjectDetails
             project={selectedProject}
             mentor={matchMentor(selectedProject)}
@@ -347,7 +442,7 @@ function App() {
             loading={mentorLoading}
             error={mentorError}
             onRetry={() => void loadMentors()}
-            onOpen={setSelectedMentor}
+            onOpen={openMentorProfile}
           />
         ) : (
           <section className="showcase-page">
@@ -447,21 +542,13 @@ function App() {
       </main>
 
       <footer className="site-footer">
-        <a className="brand footer-brand" href="#" onClick={(event) => { event.preventDefault(); setSelectedProject(null); setActiveView("projects"); }}>
+        <a className="brand footer-brand" href="/" onClick={(event) => { event.preventDefault(); navigateToProjects(); }}>
           <span className="brand-mark"><Layers3 size={18} /></span><span className="brand-name">k12<span>hunar</span></span>
         </a>
         <span>Make room for what you're capable of.</span>
         <span>© {new Date().getFullYear()} K12 Hunar</span>
       </footer>
 
-      {selectedMentor && (
-        <MentorDrawer
-          mentor={selectedMentor}
-          projects={projects.filter((project) => project.mentorId === selectedMentor.id || project.mentorName.toLowerCase() === selectedMentor.name.toLowerCase())}
-          onClose={() => setSelectedMentor(null)}
-          onProject={(project) => { setSelectedMentor(null); openProject(project); }}
-        />
-      )}
       {dialog && (
         <ActionDialog
           mode={dialog}
@@ -1017,35 +1104,208 @@ function CurriculumContent({ items }: { items: string[] }) {
 }
 
 function Avatar({ name, photo, size = "small" }: { name: string; photo?: string; size?: "small" | "large" }) {
+  const [imageError, setImageError] = useState(false);
   const initials = name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase();
-  return <span className={`avatar avatar-${size}`}>{photo ? <img src={photo} alt="" /> : <span>{initials}</span>}</span>;
+  return <span className={`avatar avatar-${size}`}>{photo && !imageError ? <img src={photo} alt="" onError={() => setImageError(true)} /> : <span>{initials}</span>}</span>;
 }
 
-function MentorDrawer({ mentor, projects, onClose, onProject }: { mentor: Mentor; projects: Project[]; onClose: () => void; onProject: (project: Project) => void }) {
+function MentorProjectCard({ project, onOpen }: { project: Project; onOpen: () => void }) {
+  const [imageError, setImageError] = useState(false);
+  return (
+    <article className="mentor-project-card">
+      <div className="mentor-project-image">
+        {project.image && !imageError ? (
+          <img src={project.image} alt="" onError={() => setImageError(true)} />
+        ) : (
+          <div className="mentor-project-image-fallback"><Layers3 size={27} /></div>
+        )}
+      </div>
+      <div className="mentor-project-card-content">
+        <span className="mentor-project-category">{project.category}</span>
+        <h3>{project.title}</h3>
+        <div className="mentor-project-metadata">
+          <span>{project.duration || "Flexible schedule"}</span>
+          <span>{compactFee(project.fee)}</span>
+          <span>{project.seats ? (/^\d+$/.test(project.seats) ? `${project.seats} seats left` : project.seats) : "Availability varies"}</span>
+        </div>
+        <button className="mentor-project-view" onClick={onOpen}>View project <ArrowRight size={15} /></button>
+      </div>
+    </article>
+  );
+}
+
+function MentorProfile({ mentor, projects, loading, error, projectError, onRetry, onRetryProjects, onBack, onRequest, onProject }: {
+  mentor: Mentor | null;
+  projects: Project[];
+  loading: boolean;
+  error: string;
+  projectError: string;
+  onRetry: () => void;
+  onRetryProjects: () => void;
+  onBack: () => void;
+  onRequest: () => void;
+  onProject: (project: Project) => void;
+}) {
+  const [activeSection, setActiveSection] = useState("about");
+  const [copyStatus, setCopyStatus] = useState("");
+
   useEffect(() => {
-    const handleKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [onClose]);
+    if (!mentor) return;
+    const sections = ["about", "expertise", "projects"]
+      .map((id) => document.getElementById(`mentor-${id}`))
+      .filter((element): element is HTMLElement => element instanceof HTMLElement);
+    const updateActiveSection = () => {
+      let current = "about";
+      sections.forEach((section) => {
+        if (section.getBoundingClientRect().top <= 190) current = section.id.replace("mentor-", "");
+      });
+      setActiveSection(current);
+    };
+    window.addEventListener("scroll", updateActiveSection, { passive: true });
+    window.addEventListener("resize", updateActiveSection);
+    updateActiveSection();
+    return () => {
+      window.removeEventListener("scroll", updateActiveSection);
+      window.removeEventListener("resize", updateActiveSection);
+    };
+  }, [mentor?.id]);
+
+  useEffect(() => {
+    if (!copyStatus) return;
+    const timeout = window.setTimeout(() => setCopyStatus(""), 2400);
+    return () => window.clearTimeout(timeout);
+  }, [copyStatus]);
+
+  const scrollToSection = (section: string) => {
+    document.getElementById(`mentor-${section}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setActiveSection(section);
+  };
+
+  const shareProfile = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopyStatus("Copied!");
+    } catch {
+      setCopyStatus("Copy unavailable. Copy the URL from your address bar.");
+    }
+  };
+
+  const firstName = mentor?.name.trim().split(/\s+/)[0] || "your mentor";
 
   return (
-    <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <aside className="mentor-drawer" role="dialog" aria-modal="true" aria-label={`${mentor.name} mentor profile`}>
-        <div className="drawer-top"><span>MENTOR PROFILE <span className="drawer-slash">/</span> K12 HUNAR</span><button aria-label="Close mentor profile" onClick={onClose}><X size={19} /></button></div>
-        <div className="mentor-profile-cover"><div className="cover-grid" /><span className="cover-label">MENTOR / COMMUNITY</span><div className="profile-avatar-wrap"><Avatar name={mentor.name} photo={mentor.photo} size="large" /></div></div>
-        <div className="mentor-profile-content">
-          <div className="mentor-name-line"><h2>{mentor.name}</h2>{mentor.verified && <BadgeCheck size={21} />}</div>
-          {(mentor.designation || mentor.company) && <p className="mentor-role">{[mentor.designation, mentor.company].filter(Boolean).join(" · ")}</p>}
-          <div className="mentor-status"><span className="live-dot" /> VERIFIED HUNAR MENTOR</div>
-          {mentor.bio && <div className="mentor-bio"><span className="eyebrow eyebrow-dark">A LITTLE ABOUT ME</span><p>{mentor.bio}</p></div>}
-          {mentor.expertise.length > 0 && <div className="mentor-expertise"><span className="eyebrow eyebrow-dark">AREAS OF EXPERTISE</span><div className="expertise-tags">{mentor.expertise.map((item) => <span key={item}>{item}</span>)}</div></div>}
-          <div className="mentor-projects"><div className="mentor-projects-head"><span className="eyebrow eyebrow-dark">PROJECTS I LEAD</span><span>{String(projects.length).padStart(2, "0")}</span></div>
-            {projects.length > 0 ? projects.map((project, index) => <button className="mentor-project-link" key={project.id} onClick={() => onProject(project)}><span className={`mini-project-art mini-${index % 4}`}><Layers3 size={16} /></span><span><small>{project.category}</small><strong>{project.title}</strong></span><ArrowUpRight size={16} /></button>) : <p className="no-mentor-projects">More mentor-led projects coming soon.</p>}
-          </div>
-          <div className="mentor-drawer-note"><Users size={17} /><span>Here to help you learn by making, one project at a time.</span></div>
+    <section className="mentor-profile-page">
+      <div className="mentor-profile-wrap">
+        <div className="mentor-profile-topline">
+          <button className="mentor-profile-back" onClick={onBack}><ArrowLeft size={17} /> Back to mentors</button>
+          <span>MENTOR PROFILE <span>/</span> K12 HUNAR</span>
         </div>
-      </aside>
-    </div>
+
+        {loading && !mentor ? (
+          <div className="mentor-profile-loading" aria-label="Loading mentor profile">
+            <div className="mentor-profile-loading-hero">
+              <span className="mentor-profile-skeleton mentor-profile-skeleton-photo" />
+              <div><span className="mentor-profile-skeleton mentor-profile-skeleton-pill" /><span className="mentor-profile-skeleton mentor-profile-skeleton-title" /><span className="mentor-profile-skeleton mentor-profile-skeleton-line" /></div>
+              <span className="mentor-profile-skeleton mentor-profile-skeleton-summary" />
+            </div>
+            <div className="mentor-profile-loading-body"><span className="mentor-profile-skeleton" /><span className="mentor-profile-skeleton" /></div>
+          </div>
+        ) : !mentor ? (
+          <div className="mentor-profile-not-found">
+            <span className="mentor-profile-not-found-icon"><Users size={24} /></span>
+            <span className="eyebrow eyebrow-dark">{error ? "PROFILE UNAVAILABLE" : "MENTOR PROFILE"}</span>
+            <h1>{error ? "We couldn't load this mentor" : "Mentor not found"}</h1>
+            <p>{error ? `${error} Check your connection and try again.` : "This profile may have moved or is no longer available. Browse the mentor community to find another guide."}</p>
+            {error && <button className="mentor-profile-retry" onClick={onRetry}><LoaderCircle size={16} /> Retry</button>}
+            <button className="mentor-profile-back" onClick={onBack}><ArrowLeft size={17} /> Back to mentors</button>
+          </div>
+        ) : (
+          <>
+            <header className="mentor-hero">
+              <div className="mentor-hero-main">
+                <div className="mentor-hero-photo"><Avatar name={mentor.name} photo={mentor.photo} size="large" /></div>
+                <div className="mentor-hero-details">
+                  <span className={`mentor-verified-pill ${mentor.verified ? "" : "mentor-unverified-pill"}`}>
+                    {mentor.verified && <BadgeCheck size={15} />} {mentor.verified ? "Verified mentor" : "Mentor profile"}
+                  </span>
+                  <h1>{mentor.name}</h1>
+                  <p className="mentor-hero-role">{mentor.designation || mentor.company || "K12 Hunar mentor"}{mentor.designation && mentor.company ? ` · ${mentor.company}` : ""}</p>
+                  <p className="mentor-hero-location"><MapPin size={16} /> {mentor.location || "Location not listed"}</p>
+                  <div className="mentor-hero-tags">
+                    {mentor.expertise.slice(0, 4).map((item) => <span key={item}>{item}</span>)}
+                    {mentor.expertise.length > 4 && <button onClick={() => scrollToSection("expertise")}>+{mentor.expertise.length - 4} more</button>}
+                  </div>
+                </div>
+              </div>
+              <aside className="mentor-hero-summary">
+                <div><span>Experience</span><strong>{mentor.experience}</strong></div>
+                <div><span>Based in</span><strong>{mentor.location || "Location not listed"}</strong></div>
+                <div><span>Projects led</span><strong>{projects.length}</strong></div>
+              </aside>
+            </header>
+
+            <nav className="mentor-section-tabs" aria-label="Mentor profile sections">
+              {[
+                { id: "about", label: "About" },
+                { id: "expertise", label: "Expertise" },
+                { id: "projects", label: `Projects (${projects.length})` },
+              ].map((tab) => (
+                <button key={tab.id} className={activeSection === tab.id ? "mentor-section-tab active" : "mentor-section-tab"} onClick={() => scrollToSection(tab.id)}>
+                  {tab.label}
+                </button>
+              ))}
+            </nav>
+
+            <div className="mentor-profile-content">
+              <div className="mentor-profile-main">
+                <section id="mentor-about" className="mentor-content-section mentor-about-section">
+                  <h2>About {firstName}</h2>
+                  <p>{mentor.bio || `${mentor.name} is a K12 Hunar mentor helping learners build confidence through hands-on projects.`}</p>
+                </section>
+                <section id="mentor-expertise" className="mentor-content-section mentor-expertise-section">
+                  <h2>Expertise</h2>
+                  {mentor.expertise.length > 0 ? (
+                    <div className="mentor-expertise-pills">{mentor.expertise.map((item) => <span key={item}>{item}</span>)}</div>
+                  ) : (
+                    <p className="mentor-profile-muted">Areas of expertise will be added to this profile soon.</p>
+                  )}
+                </section>
+                <section id="mentor-projects" className="mentor-content-section mentor-projects-section">
+                  <h2>Projects led by {firstName}</h2>
+                  {projects.length > 0 ? (
+                    <div className="mentor-project-grid">
+                      {projects.map((project) => <MentorProjectCard key={project.id} project={project} onOpen={() => onProject(project)} />)}
+                    </div>
+                  ) : loading ? (
+                    <div className="mentor-project-loading"><span className="mentor-profile-skeleton" /><span className="mentor-profile-skeleton" /></div>
+                  ) : projectError ? (
+                    <div className="mentor-project-empty mentor-project-error">
+                      <span><Layers3 size={20} /></span>
+                      <div><p>We couldn't load this mentor's projects. {projectError}</p><button onClick={onRetryProjects}>Try again</button></div>
+                    </div>
+                  ) : (
+                    <div className="mentor-project-empty">
+                      <span><Layers3 size={20} /></span>
+                      <p>No active projects listed yet — you can still request 1:1 mentorship.</p>
+                    </div>
+                  )}
+                </section>
+              </div>
+              <aside className="mentor-profile-sidebar">
+                <section className="mentor-action-card">
+                  <span className="mentor-action-icon"><Users size={19} /></span>
+                  <h2>Learn with {firstName}</h2>
+                  <p>Share your goals and preferred time to get started. You don't need a polished question.</p>
+                  <button className="mentor-request-button" onClick={onRequest}>Request mentorship <ArrowRight size={17} /></button>
+                  {mentor.verified && <div className="mentor-trust-line"><Check size={15} /> Verified K12 Hunar mentor</div>}
+                  <button className="mentor-share-button" onClick={() => void shareProfile()}><ArrowUpRight size={15} /> Share profile</button>
+                  <span className="mentor-share-status" aria-live="polite">{copyStatus}</span>
+                </section>
+              </aside>
+            </div>
+          </>
+        )}
+      </div>
+    </section>
   );
 }
 
